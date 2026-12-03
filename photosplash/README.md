@@ -58,7 +58,8 @@ Ctrl+L levels · Ctrl+M curves · Ctrl+U hue/saturation · Ctrl+I invert · Shif
 Shift+Ctrl+L auto tone · Alt+Shift+Ctrl+L auto contrast · Alt+Ctrl+I image size · Alt+Ctrl+C
 canvas size · Ctrl+E merge down · Shift+Ctrl+E merge visible · Shift+Ctrl+C copy merged ·
 Shift+Ctrl+D reselect · Shift+F6 feather · Alt+Ctrl+F last filter · Shift+Ctrl+] / [ bring to
-front / send to back · Ctrl+W close tab · Ctrl+Tab next tab · F11 fullscreen ·
+front / send to back · \\ mask as a red overlay · Ctrl+\\ / Ctrl+2 edit the mask / the layer ·
+Ctrl+W close tab · Ctrl+Tab next tab · F11 fullscreen ·
 scroll wheel zooms at the cursor · Space+drag, middle-drag or Hand tool pans · Zoom tool:
 left-click in, right-click out.
 

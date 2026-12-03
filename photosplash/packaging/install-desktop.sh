@@ -4,6 +4,8 @@
 #   packaging/install-desktop.sh [path/to/photosplash-binary]   (default: ../target/release/photosplash, the suite workspace)
 # Undo: rm ~/.local/share/applications/io.github.jamesisboredcoding.jamsdesign.Photosplash.desktop \
 #          ~/.local/share/icons/hicolor/scalable/apps/io.github.jamesisboredcoding.jamsdesign.Photosplash.svg
+# This launcher has the same id as the Flatpak's, and ~/.local/share comes first, so while it's
+# installed the app menu starts this binary instead of the Flatpak. Undo it to use the Flatpak.
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 bin=$(realpath "${1:-$here/../target/release/photosplash}")
