@@ -232,6 +232,11 @@ CLI argument as a file to open. Names are provisional until Step 0.
       on whole text layers and a Text Styles dialog; plugins: executables in the plugins folder
       that drive Blobr through the live socket ([PLUGINS.md](PLUGINS.md)). Licensed
       GPL-3.0-or-later.
+- [x] Keyframe animation: `keys` per property (x, y, size, rotation about the centre, opacity,
+      corner radius, fill colour) with easing, stored values always the first frame's; a
+      timeline panel (Alt+T) with auto-keying, scrubbing, key dragging and easing; playback on
+      the canvas and when presenting; GIF export from the app and MCP (`render`/`export` take a
+      `time`)
 
 ## Later
 

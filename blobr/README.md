@@ -54,6 +54,9 @@ batch. See [ROADMAP.md](ROADMAP.md) for how it was built and what each step cove
 - **Prototype:** click, hover and after-delay interactions; navigate, overlay, back and links;
   dissolve, slides and smart animate; scrolling frames; flows. Present in the window or in a
   window of its own.
+- **Animation:** keyframes on position, size, rotation, opacity, corner radius and fill, with
+  easing, in a timeline under the canvas (Alt+T). Change a layer at the playhead and that
+  becomes a key. Animations loop on the canvas and when presenting, and export as GIFs.
 - **Inspect:** measurements, colours with their variables, CSS, HTML, iced and Rust tokens.
 - **Comments:** numbered pins on the canvas with replies, resolve and delete, kept in the file.
 - **Files:** tabs, recent files, unsaved-changes prompts per tab, optional auto-save; export
@@ -84,6 +87,7 @@ batch. See [ROADMAP.md](ROADMAP.md) for how it was built and what each step cove
 | Ctrl+F, Ctrl+\\, Ctrl+, | Find layers, hide panels, preferences |
 | Ctrl+B, Ctrl+I, Ctrl+U | Bold, italic, underline |
 | Shift+R, Shift+' | Rulers, pixel grid |
+| Alt+T | Animation timeline |
 | Ctrl+Shift+? | All shortcuts |
 
 ## Agents (MCP)

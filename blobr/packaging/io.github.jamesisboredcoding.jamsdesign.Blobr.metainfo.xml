@@ -18,6 +18,7 @@
       <li>Auto layout, constraints, live boolean groups and a pen tool</li>
       <li>Components with variants, properties, libraries and design tokens</li>
       <li>Prototypes with smart animate, scrolling and flows</li>
+      <li>Keyframe animation with easing, played on the canvas and exported as GIFs</li>
       <li>Comments, developer handoff (CSS, HTML, iced) and PNG, SVG and PDF export</li>
       <li>AI agents can read and edit designs through Blobr's MCP server, live in the app</li>
       <li>Plugins in any language, using the same tools as agents</li>
