@@ -26,10 +26,17 @@ pub fn view(app: &Photo) -> Option<Element<'_, Message>> {
         ]
         .spacing(10)
         .into(),
-        Op::Adjust(Adjustment::Levels { in_black, in_white, gamma, out_black, out_white }) => {
-            let lv = move |ib: u8, iw: u8, g: f32, ob: u8, ow: u8| set(Op::Adjust(Adjustment::Levels { in_black: ib, in_white: iw, gamma: g, out_black: ob, out_white: ow }));
+        Op::Adjust(Adjustment::Levels { .. }) => {
+            // Borrowed from the session, so every slider's closure can share it.
+            let Op::Adjust(full) = &s.op else { unreachable!() };
+            let ch = s.channel;
+            let Adjustment::Levels { in_black, in_white, gamma, out_black, out_white, .. } = full.channel(ch) else { unreachable!() };
+            let lv = move |ib: u8, iw: u8, g: f32, ob: u8, ow: u8| {
+                set(Op::Adjust(full.with_channel(ch, Adjustment::Levels { in_black: ib, in_white: iw, gamma: g, out_black: ob, out_white: ow, channels: None })))
+            };
             column![
-                histogram(&s.histogram, Some((in_black, in_white))),
+                channel_picker(ch),
+                histogram(histogram_for(s), Some((in_black, in_white))),
                 slider_row(app, "Shadows", in_black.to_string(), 0.0..=253.0, in_black as f32, move |v| lv((v as u8).min(in_white.saturating_sub(2)), in_white, gamma, out_black, out_white)),
                 // Midtones on a log scale: 1.0 sits in the middle, like Photoshop's slider.
                 slider_row_mapped(app, "Midtones", format!("{gamma:.2}"), -1.0..=1.0, gamma.log10(), |g| g.clamp(0.1, 9.99).log10(), move |v| lv(in_black, in_white, 10f32.powf(v).clamp(0.1, 9.99), out_black, out_white)),
@@ -41,8 +48,9 @@ pub fn view(app: &Photo) -> Option<Element<'_, Message>> {
             .spacing(8)
             .into()
         }
-        Op::Adjust(Adjustment::Curves { points }) => column![
-            Canvas::new(CurvesEditor { points: points.clone(), histogram: s.histogram }).width(EDITOR).height(EDITOR),
+        Op::Adjust(full @ Adjustment::Curves { .. }) => column![
+            channel_picker(s.channel),
+            Canvas::new(CurvesEditor { full: full.clone(), channel: s.channel, histogram: *histogram_for(s) }).width(EDITOR).height(EDITOR),
             label("Click to add a point · drag to move · drag a point out to remove"),
         ]
         .spacing(8)
@@ -122,6 +130,23 @@ pub fn view(app: &Photo) -> Option<Element<'_, Message>> {
     // Clicks anywhere else do nothing (the dialog is modal); scrolling still zooms the canvas.
     let blocker = mouse_area(space().width(Fill).height(Fill)).on_press(Message::Noop).on_right_press(Message::Noop);
     Some(stack![blocker, pin(card).x(x).y(b.y + 16.0)].into())
+}
+
+/// Levels / Curves: RGB, or one of red, green and blue (Photoshop's Channel menu).
+fn channel_picker<'a>(ch: usize) -> Element<'a, Message> {
+    let mut r = row![].spacing(4);
+    for (i, name) in ["RGB", "Red", "Green", "Blue"].into_iter().enumerate() {
+        r = r.push(toggle(name, ch == i, Message::AdjustChannel(i)));
+    }
+    r.into()
+}
+
+/// The histogram for the channel being edited.
+fn histogram_for(s: &crate::adjust::Session) -> &[u32; 256] {
+    match s.channel {
+        c @ 1..=3 => &s.channel_histograms[c - 1],
+        _ => &s.histogram,
+    }
 }
 
 fn radius_to_t(r: f32) -> f32 {
@@ -228,7 +253,9 @@ const PAD: f32 = 8.0;
 
 /// Curves editor: a 0..255 square with the histogram behind the curve.
 struct CurvesEditor {
-    points: Vec<(u8, u8)>,
+    /// The whole adjustment (every channel); the editor shows and changes `channel`.
+    full: Adjustment,
+    channel: usize,
     histogram: [u32; 256],
 }
 
@@ -239,8 +266,15 @@ struct CurveDrag {
 }
 
 impl CurvesEditor {
+    fn points(&self) -> Vec<(u8, u8)> {
+        match self.full.channel(self.channel) {
+            Adjustment::Curves { points, .. } => points,
+            _ => vec![(0, 0), (255, 255)],
+        }
+    }
+
     fn sorted(&self) -> Vec<(u8, u8)> {
-        let mut p = self.points.clone();
+        let mut p = self.points();
         p.sort_by_key(|p| p.0);
         p
     }
@@ -263,7 +297,10 @@ impl canvas::Program<Message> for CurvesEditor {
         let canvas::Event::Mouse(event) = event else { return None };
         let size = bounds.size();
         let pts = self.sorted();
-        let publish = |pts: Vec<(u8, u8)>| Some(canvas::Action::publish(Message::AdjustSet(Op::Adjust(Adjustment::Curves { points: pts }))).and_capture());
+        let publish = |pts: Vec<(u8, u8)>| {
+            let next = self.full.with_channel(self.channel, Adjustment::Curves { points: pts, channels: None });
+            Some(canvas::Action::publish(Message::AdjustSet(Op::Adjust(next))).and_capture())
+        };
         match event {
             mouse::Event::ButtonPressed(mouse::Button::Left) => {
                 let p = cursor.position_in(bounds)?;
@@ -329,14 +366,20 @@ impl canvas::Program<Message> for CurvesEditor {
         });
         frame.stroke(&grid, Stroke::default().with_width(1.0).with_color(BORDER_SUBTLE));
         frame.stroke(&Path::line(Point::new(PAD, PAD + span), Point::new(PAD + span, PAD)), Stroke::default().with_width(1.0).with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.15)));
-        let table = curve_table(&self.points);
+        let table = curve_table(&self.points());
         let curve = Path::new(|b| {
             for (i, &v) in table.iter().enumerate() {
                 let p = self.to_screen((i as u8, v), size);
                 if i == 0 { b.move_to(p) } else { b.line_to(p) }
             }
         });
-        frame.stroke(&curve, Stroke::default().with_width(2.0).with_color(TEXT_PRIMARY));
+        let colour = match self.channel {
+            1 => Color::from_rgb(0.95, 0.35, 0.35),
+            2 => Color::from_rgb(0.35, 0.85, 0.45),
+            3 => Color::from_rgb(0.4, 0.6, 1.0),
+            _ => TEXT_PRIMARY,
+        };
+        frame.stroke(&curve, Stroke::default().with_width(2.0).with_color(colour));
         for q in self.sorted() {
             let p = self.to_screen(q, size);
             let r = Path::rectangle(Point::new(p.x - 4.0, p.y - 4.0), Size::new(8.0, 8.0));

@@ -151,16 +151,19 @@ struct AdjustmentEntry {
     values: Vec<f32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     points: Vec<[u8; 2]>,
+    /// Levels / Curves: red, green and blue's own settings, when they have any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    channels: Vec<AdjustmentEntry>,
 }
 
 impl AdjustmentEntry {
     fn from_adjustment(a: &Adjustment) -> Self {
         let (kind, values, points): (&str, Vec<f32>, Vec<[u8; 2]>) = match a {
             Adjustment::BrightnessContrast { brightness, contrast } => ("brightness_contrast", vec![*brightness, *contrast], vec![]),
-            Adjustment::Levels { in_black, in_white, gamma, out_black, out_white } => {
+            Adjustment::Levels { in_black, in_white, gamma, out_black, out_white, .. } => {
                 ("levels", vec![*in_black as f32, *in_white as f32, *gamma, *out_black as f32, *out_white as f32], vec![])
             }
-            Adjustment::Curves { points } => ("curves", vec![], points.iter().map(|&(i, o)| [i, o]).collect()),
+            Adjustment::Curves { points, .. } => ("curves", vec![], points.iter().map(|&(i, o)| [i, o]).collect()),
             Adjustment::HueSaturation { hue, saturation, lightness } => ("hue_saturation", vec![*hue, *saturation, *lightness], vec![]),
             Adjustment::Threshold { level } => ("threshold", vec![*level as f32], vec![]),
             Adjustment::Posterize { levels } => ("posterize", vec![*levels as f32], vec![]),
@@ -168,7 +171,19 @@ impl AdjustmentEntry {
             Adjustment::Desaturate => ("desaturate", vec![], vec![]),
             Adjustment::ChannelLut(t) => ("channel_lut", t.iter().flatten().map(|&v| v as f32).collect(), vec![]),
         };
-        Self { kind: kind.into(), values, points }
+        let channels = match a {
+            Adjustment::Levels { channels: Some(ch), .. } | Adjustment::Curves { channels: Some(ch), .. } => ch.iter().map(Self::from_adjustment).collect(),
+            _ => vec![],
+        };
+        Self { kind: kind.into(), values, points, channels }
+    }
+
+    /// Red, green and blue's own settings, if all three are there and of this entry's kind.
+    fn channel_adjustments(&self) -> Option<Box<[Adjustment; 3]>> {
+        let ch: Vec<Adjustment> = self.channels.iter().filter(|c| c.kind == self.kind).filter_map(|c| c.to_adjustment()).collect();
+        let ch: [Adjustment; 3] = ch.try_into().ok()?;
+        // Nested channels are ignored: only the composite has per-channel settings.
+        Some(Box::new(ch.map(|a| a.channel(0))))
     }
 
     /// `None` for unknown kinds or malformed numbers (the layer then loads as a plain layer).
@@ -177,8 +192,12 @@ impl AdjustmentEntry {
         let b = |i: usize| v(i).map(|x| x.clamp(0.0, 255.0) as u8);
         Some(match self.kind.as_str() {
             "brightness_contrast" => Adjustment::BrightnessContrast { brightness: v(0)?, contrast: v(1)? },
-            "levels" => Adjustment::Levels { in_black: b(0)?, in_white: b(1)?, gamma: v(2)?.clamp(0.1, 9.99), out_black: b(3)?, out_white: b(4)? },
-            "curves" if self.points.len() >= 2 => Adjustment::Curves { points: self.points.iter().map(|p| (p[0], p[1])).collect() },
+            "levels" => Adjustment::Levels {
+                in_black: b(0)?, in_white: b(1)?, gamma: v(2)?.clamp(0.1, 9.99), out_black: b(3)?, out_white: b(4)?, channels: self.channel_adjustments(),
+            },
+            "curves" if self.points.len() >= 2 => {
+                Adjustment::Curves { points: self.points.iter().map(|p| (p[0], p[1])).collect(), channels: self.channel_adjustments() }
+            }
             "hue_saturation" => Adjustment::HueSaturation { hue: v(0)?, saturation: v(1)?, lightness: v(2)? },
             "threshold" => Adjustment::Threshold { level: b(0)? },
             "posterize" => Adjustment::Posterize { levels: b(0)?.max(2) },
@@ -676,8 +695,9 @@ mod tests {
     fn roundtrip_keeps_adjustment_layers() {
         let mut doc = Document::blank("t", 20, 20);
         for adj in [
-            Adjustment::Levels { in_black: 10, in_white: 240, gamma: 1.3, out_black: 5, out_white: 250 },
-            Adjustment::Curves { points: vec![(0, 10), (128, 140), (255, 255)] },
+            Adjustment::Levels { in_black: 10, in_white: 240, gamma: 1.3, out_black: 5, out_white: 250, channels: None },
+            Adjustment::Curves { points: vec![(0, 10), (128, 140), (255, 255)], channels: None },
+            Adjustment::curves().with_channel(2, Adjustment::Curves { points: vec![(0, 30), (255, 200)], channels: None }),
             Adjustment::HueSaturation { hue: 30.0, saturation: -20.0, lightness: 5.0 },
             Adjustment::Invert,
         ] {

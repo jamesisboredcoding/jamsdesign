@@ -156,8 +156,9 @@ left-click in, right-click out.
       and it becomes a new layer, drawn at full size or shrunk to fit the image
 - [x] 6p: \\ shows the layer mask as a red overlay; View > New Guide; Make Work Path asks
       for the tolerance
-- [x] 6r: Inner Shadow and Inner Glow layer effects (saved in .jdp)
 - [x] 6q: Flatpak (`packaging/README.md`), app id `io.github.jamesisboredcoding.jamsdesign.Photosplash`
+- [x] 6r: Inner Shadow and Inner Glow layer effects (saved in .jdp)
+- [x] 6s: Levels and Curves per channel (RGB, Red, Green, Blue), like Photoshop's Channel menu
 - [ ] PSD saving (when someone needs it)
 
 ## App icon
@@ -225,8 +226,7 @@ Try it: `cargo run -p jd-io --example demo_doc -- demo.jdp base.jpg top.jpg`
 - Image > Adjustments are destructive (applied to the layer); use adjustment layers to keep
   them editable. Adjustment layers are computed on the CPU (cached per tile: about 0.2 s the
   first time on a 15 MP image, 30 ms per settings change); while a filter dialog or a
-  transform previews a layer below one, the adjustment shows the layer as it was. Levels and
-  Curves work on all channels together (no per-channel R/G/B yet). Brightness/Contrast is close
+  transform previews a layer below one, the adjustment shows the layer as it was. Brightness/Contrast is close
   to, not identical to, Photoshop's. Large blurs take about 0.4 s per update on a 15 MP layer,
   and OK waits for the final render if the preview hasn't caught up. Filters refuse images over
   120 megapixels (they need a large working copy). Adjustment dialogs are modal, including the

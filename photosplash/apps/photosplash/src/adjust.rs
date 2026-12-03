@@ -40,8 +40,8 @@ impl Op {
     pub fn default_for(kind: OpKind) -> Self {
         match kind {
             OpKind::BrightnessContrast => Op::Adjust(Adjustment::BrightnessContrast { brightness: 0.0, contrast: 0.0 }),
-            OpKind::Levels => Op::Adjust(Adjustment::Levels { in_black: 0, in_white: 255, gamma: 1.0, out_black: 0, out_white: 255 }),
-            OpKind::Curves => Op::Adjust(Adjustment::Curves { points: vec![(0, 0), (255, 255)] }),
+            OpKind::Levels => Op::Adjust(Adjustment::levels()),
+            OpKind::Curves => Op::Adjust(Adjustment::curves()),
             OpKind::HueSaturation => Op::Adjust(Adjustment::HueSaturation { hue: 0.0, saturation: 0.0, lightness: 0.0 }),
             OpKind::Threshold => Op::Adjust(Adjustment::Threshold { level: 128 }),
             OpKind::Posterize => Op::Adjust(Adjustment::Posterize { levels: 4 }),
@@ -134,6 +134,10 @@ pub struct Session {
     selection: Option<Selection>,
     /// Luminance histogram of what's being adjusted (for Levels / Curves / Threshold).
     pub histogram: [u32; 256],
+    /// Red, green and blue histograms, for Levels / Curves on one channel.
+    pub channel_histograms: [[u32; 256]; 3],
+    /// Levels / Curves: the channel being edited, 0 = RGB, 1..=3 = red, green, blue.
+    pub channel: usize,
     pub preview: Option<TileGrid>,
     pub preview_enabled: bool,
     /// A render is in flight; `stale` means settings changed since it started.
@@ -172,6 +176,7 @@ impl Session {
         }
         let mask = doc.editing_mask();
         let histogram = adjust::histogram(layer.target(mask), doc.selection.as_ref());
+        let channel_histograms = adjust::channel_histograms(layer.target(mask), doc.selection.as_ref());
         let generation = next_generation();
         Ok(Self {
             doc: doc_id,
@@ -182,6 +187,8 @@ impl Session {
             original: layer.target(mask).clone(),
             selection: doc.selection.clone(),
             histogram,
+            channel_histograms,
+            channel: 0,
             preview: None,
             preview_enabled: true,
             rendering: false,
@@ -199,15 +206,15 @@ impl Session {
         let adj = doc.layers()[index].adjustment.clone().ok_or("Not an adjustment layer")?;
         let kind = OpKind::of(&adj).ok_or("This adjustment has no settings to change")?;
         // Levels / Curves show the histogram of what the layer adjusts: everything below.
-        let histogram = if index == 0 {
-            [0; 256]
+        let (histogram, channel_histograms) = if index == 0 {
+            ([0; 256], [[0; 256]; 3])
         } else {
             let mut below = doc.clone();
             for l in &doc.layers()[index..] {
                 below.remove_layer(l.id);
             }
-            let flat = jd_raster::composite::flatten(&below);
-            adjust::histogram(&TileGrid::from_rgba8(doc.width, doc.height, &flat), None)
+            let flat = TileGrid::from_rgba8(doc.width, doc.height, &jd_raster::composite::flatten(&below));
+            (adjust::histogram(&flat, None), adjust::channel_histograms(&flat, None))
         };
         let generation = next_generation();
         Ok(Self {
@@ -219,6 +226,8 @@ impl Session {
             original: TileGrid::empty(1, 1),
             selection: None,
             histogram,
+            channel_histograms,
+            channel: 0,
             preview: None,
             preview_enabled: true,
             rendering: false,

@@ -18,9 +18,11 @@ pub enum Adjustment {
     /// brightness -150..150, contrast -50..100 (Photoshop's ranges).
     BrightnessContrast { brightness: f32, contrast: f32 },
     /// Input black/white points, midtone gamma (0.1..9.99), output black/white points.
-    Levels { in_black: u8, in_white: u8, gamma: f32, out_black: u8, out_white: u8 },
-    /// Control points (input, output), any order; at least two.
-    Curves { points: Vec<(u8, u8)> },
+    /// `channels`: separate Levels for red, green and blue, applied before these.
+    Levels { in_black: u8, in_white: u8, gamma: f32, out_black: u8, out_white: u8, channels: Option<Box<[Adjustment; 3]>> },
+    /// Control points (input, output), any order; at least two. `channels`: separate Curves
+    /// for red, green and blue, applied before this one.
+    Curves { points: Vec<(u8, u8)>, channels: Option<Box<[Adjustment; 3]>> },
     /// hue -180..180 degrees, saturation -100..100, lightness -100..100.
     HueSaturation { hue: f32, saturation: f32, lightness: f32 },
     Threshold { level: u8 },
@@ -47,6 +49,69 @@ impl Adjustment {
         }
     }
 
+    /// Levels that change nothing.
+    pub fn levels() -> Self {
+        Self::Levels { in_black: 0, in_white: 255, gamma: 1.0, out_black: 0, out_white: 255, channels: None }
+    }
+
+    /// Curves that change nothing.
+    pub fn curves() -> Self {
+        Self::Curves { points: vec![(0, 0), (255, 255)], channels: None }
+    }
+
+    /// Levels / Curves, one channel: 0 the composite (RGB), 1..=3 red, green, blue. Anything
+    /// else is returned whole.
+    pub fn channel(&self, c: usize) -> Adjustment {
+        let blank = match self {
+            Self::Levels { .. } => Self::levels(),
+            Self::Curves { .. } => Self::curves(),
+            _ => return self.clone(),
+        };
+        match (self, c) {
+            (Self::Levels { channels, .. } | Self::Curves { channels, .. }, 1..=3) => channels.as_ref().map_or(blank, |ch| ch[c - 1].clone()),
+            (Self::Levels { in_black, in_white, gamma, out_black, out_white, .. }, _) => Self::Levels {
+                in_black: *in_black, in_white: *in_white, gamma: *gamma, out_black: *out_black, out_white: *out_white, channels: None,
+            },
+            (Self::Curves { points, .. }, _) => Self::Curves { points: points.clone(), channels: None },
+            _ => unreachable!(),
+        }
+    }
+
+    /// This Levels / Curves with channel `c` (as [`Adjustment::channel`]) replaced by `adj`.
+    pub fn with_channel(&self, c: usize, adj: Adjustment) -> Adjustment {
+        let channels = match self {
+            Self::Levels { channels, .. } | Self::Curves { channels, .. } => channels.clone(),
+            _ => return adj,
+        };
+        if !(1..=3).contains(&c) {
+            return match adj {
+                Self::Levels { in_black, in_white, gamma, out_black, out_white, .. } => Self::Levels { in_black, in_white, gamma, out_black, out_white, channels },
+                Self::Curves { points, .. } => Self::Curves { points, channels },
+                other => other,
+            };
+        }
+        let mut ch = channels.unwrap_or_else(|| Box::new(std::array::from_fn(|i| self.channel(i + 1))));
+        ch[c - 1] = adj.channel(0);
+        // Back to `None` when no channel changes anything, so "no per-channel edits" has one form.
+        let identity: [u8; 256] = std::array::from_fn(|v| v as u8);
+        let channels = ch.iter().any(|a| a.lut() != Some(identity)).then_some(ch);
+        match self.channel(0) {
+            Self::Levels { in_black, in_white, gamma, out_black, out_white, .. } => Self::Levels { in_black, in_white, gamma, out_black, out_white, channels },
+            Self::Curves { points, .. } => Self::Curves { points, channels },
+            other => other,
+        }
+    }
+
+    /// Separate tables for red, green and blue, when the per-channel settings change anything.
+    fn channel_luts(&self) -> Option<[[u8; 256]; 3]> {
+        let (Self::Levels { channels: Some(ch), .. } | Self::Curves { channels: Some(ch), .. }) = self else { return None };
+        let main = self.channel(0).lut()?;
+        Some(std::array::from_fn(|c| {
+            let own = ch[c].channel(0).lut().unwrap_or(std::array::from_fn(|v| v as u8));
+            std::array::from_fn(|v| main[own[v] as usize])
+        }))
+    }
+
     /// The same value for every channel, for tone adjustments.
     fn lut(&self) -> Option<[u8; 256]> {
         let f: Box<dyn Fn(f32) -> f32> = match *self {
@@ -56,7 +121,7 @@ impl Adjustment {
                 let k = if contrast >= 0.0 { 1.0 + contrast / 50.0 } else { 1.0 + contrast / 100.0 };
                 Box::new(move |v| (0.5 + (v.powf(gamma) - 0.5) * k).clamp(0.0, 1.0))
             }
-            Self::Levels { in_black, in_white, gamma, out_black, out_white } => {
+            Self::Levels { in_black, in_white, gamma, out_black, out_white, .. } => {
                 let (ib, iw) = (in_black as f32 / 255.0, (in_white.max(in_black.saturating_add(1))) as f32 / 255.0);
                 let (ob, ow) = (out_black as f32 / 255.0, out_white as f32 / 255.0);
                 let g = gamma.clamp(0.1, 9.99);
@@ -65,7 +130,7 @@ impl Adjustment {
                     ob + t * (ow - ob)
                 })
             }
-            Self::Curves { ref points } => {
+            Self::Curves { ref points, .. } => {
                 let curve = curve_table(points);
                 return Some(curve);
             }
@@ -85,9 +150,13 @@ impl Adjustment {
 
     /// A per-pixel function equivalent to this adjustment.
     pub fn pixel_fn(&self) -> impl Fn([u8; 4]) -> [u8; 4] + Sync + use<> {
+        let luts = self.channel_luts();
         let lut = self.lut();
         let this = self.clone();
         move |p: [u8; 4]| {
+            if let Some(t) = &luts {
+                return [t[0][p[0] as usize], t[1][p[1] as usize], t[2][p[2] as usize], p[3]];
+            }
             if let Some(lut) = &lut {
                 return match this {
                     // Threshold works on luminance, producing black or white.
@@ -329,16 +398,34 @@ mod tests {
 
     #[test]
     fn levels_maps_points_and_identity_is_identity() {
-        let id = Adjustment::Levels { in_black: 0, in_white: 255, gamma: 1.0, out_black: 0, out_white: 255 };
+        let id = Adjustment::levels();
         for v in [0u8, 1, 77, 128, 254, 255] {
             assert_eq!(px(id.clone(), [v, v, v, 255])[0], v);
         }
-        let l = Adjustment::Levels { in_black: 50, in_white: 200, gamma: 1.0, out_black: 0, out_white: 255 };
+        let l = Adjustment::Levels { in_black: 50, in_white: 200, gamma: 1.0, out_black: 0, out_white: 255, channels: None };
         let p = px(l.clone(), [50, 200, 125, 255]);
         // 125 lands exactly on 127.5, so either neighbour is right.
         assert!(p[0] == 0 && p[1] == 255 && (127..=128).contains(&p[2]), "{p:?}");
-        let dark = Adjustment::Levels { in_black: 0, in_white: 255, gamma: 0.5, out_black: 0, out_white: 255 };
+        let dark = Adjustment::Levels { in_black: 0, in_white: 255, gamma: 0.5, out_black: 0, out_white: 255, channels: None };
         assert!(px(dark, [128, 0, 0, 255])[0] < 100);
+    }
+
+    #[test]
+    fn per_channel_levels_and_curves() {
+        // Red's own Levels darken only red; the composite then applies to all three.
+        let red = Adjustment::Levels { in_black: 0, in_white: 255, gamma: 1.0, out_black: 0, out_white: 100, channels: None };
+        let l = Adjustment::levels().with_channel(1, red.clone());
+        assert_eq!(px(l.clone(), [255, 255, 255, 255]), [100, 255, 255, 255]);
+        assert_eq!(l.channel(1), red);
+        assert_eq!(l.channel(2), Adjustment::levels());
+        let both = l.with_channel(0, Adjustment::Levels { in_black: 0, in_white: 255, gamma: 1.0, out_black: 0, out_white: 200, channels: None });
+        assert_eq!(px(both.clone(), [255, 255, 255, 255]), [78, 200, 200, 255], "channel first, then the composite");
+        // Undoing the channel edit drops the per-channel settings again.
+        assert!(matches!(both.with_channel(1, Adjustment::levels()), Adjustment::Levels { channels: None, out_white: 200, .. }));
+
+        let blue = Adjustment::Curves { points: vec![(0, 255), (255, 0)], channels: None };
+        let c = Adjustment::curves().with_channel(3, blue);
+        assert_eq!(px(c, [10, 20, 30, 255]), [10, 20, 225, 255]);
     }
 
     #[test]

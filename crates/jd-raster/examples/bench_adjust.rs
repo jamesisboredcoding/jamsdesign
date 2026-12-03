@@ -15,7 +15,7 @@ fn main() {
     doc.layer_mut(top).unwrap().pixels = jd_raster::TileGrid::from_rgba8(w, h, &[30, 60, 90, 128].repeat((w * h) as usize));
     let id = doc.add_layer("Levels");
     let l = doc.layer_mut(id).unwrap();
-    l.adjustment = Some(Adjustment::Levels { in_black: 10, in_white: 240, gamma: 1.2, out_black: 0, out_white: 255 });
+    l.adjustment = Some(Adjustment::Levels { in_black: 10, in_white: 240, gamma: 1.2, out_black: 0, out_white: 255, channels: None });
     l.mask = Some(Mask::new(w, h, 255));
 
     let t = Instant::now();
@@ -24,7 +24,7 @@ fn main() {
     let t = Instant::now();
     let _ = doc.rendered_layers();
     println!("unchanged (cache): {:?}", t.elapsed());
-    doc.layer_mut(id).unwrap().adjustment = Some(Adjustment::Levels { in_black: 20, in_white: 240, gamma: 1.2, out_black: 0, out_white: 255 });
+    doc.layer_mut(id).unwrap().adjustment = Some(Adjustment::Levels { in_black: 20, in_white: 240, gamma: 1.2, out_black: 0, out_white: 255, channels: None });
     let t = Instant::now();
     let _ = doc.rendered_layers();
     println!("slider change: {:?}", t.elapsed());

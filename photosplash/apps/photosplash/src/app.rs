@@ -710,6 +710,8 @@ pub enum Message {
     // Adjustments & filters
     OpenOp(OpKind),
     AdjustSet(Op),
+    /// Levels / Curves: edit this channel (0 = RGB, 1..=3 = red, green, blue).
+    AdjustChannel(usize),
     AdjustPreviewReady(u64, Box<TileGrid>),
     AdjustTogglePreview,
     AdjustReset,
@@ -1598,6 +1600,11 @@ impl Photo {
                     let task = s.toggle_preview();
                     self.sync_adjustment_layer();
                     return task;
+                }
+            }
+            Message::AdjustChannel(c) => {
+                if let Some(s) = self.adjusting.as_mut() {
+                    s.channel = c.min(3);
                 }
             }
             Message::AdjustReset => {
@@ -5260,7 +5267,7 @@ mod tests {
         let (mut app, _) = Photo::new();
         white(&mut app, 20, 20);
         let _ = app.update(Message::OpenOp(OpKind::Levels));
-        let levels = |b: u8| Box::new(Message::AdjustSet(Op::Adjust(jd_raster::adjust::Adjustment::Levels { in_black: b, in_white: 255, gamma: 1.0, out_black: 0, out_white: 255 })));
+        let levels = |b: u8| Box::new(Message::AdjustSet(Op::Adjust(jd_raster::adjust::Adjustment::Levels { in_black: b, in_white: 255, gamma: 1.0, out_black: 0, out_white: 255, channels: None })));
         let _ = app.update(Message::FieldEditLive("Shadows", "0".into(), Some(levels(0))));
         let _ = app.update(Message::FieldInput("20".into(), Some(levels(20))));
         let black = |app: &Photo| match &app.adjusting.as_ref().unwrap().op {
@@ -5326,7 +5333,7 @@ mod tests {
         // Levels opens its dialog; changes show live, Cancel puts them back.
         let _ = app.update(Message::NewAdjustmentLayer(OpKind::Levels));
         assert!(app.adjusting.as_ref().is_some_and(|s| s.layer_original.is_some()));
-        let dark = jd_raster::adjust::Adjustment::Levels { in_black: 0, in_white: 255, gamma: 1.0, out_black: 0, out_white: 100 };
+        let dark = jd_raster::adjust::Adjustment::Levels { in_black: 0, in_white: 255, gamma: 1.0, out_black: 0, out_white: 100, channels: None };
         let _ = app.update(Message::AdjustSet(Op::Adjust(dark.clone())));
         assert_eq!(flat(&app, 5, 5)[0], 100, "live");
         let _ = app.update(Message::AdjustCancel);
@@ -5940,7 +5947,7 @@ mod tests {
         white(&mut app, 30, 30);
         let _ = app.update(Message::OpenOp(OpKind::Levels));
         assert!(app.adjusting.is_some());
-        let op = Op::Adjust(jd_raster::adjust::Adjustment::Levels { in_black: 0, in_white: 255, gamma: 1.0, out_black: 0, out_white: 100 });
+        let op = Op::Adjust(jd_raster::adjust::Adjustment::Levels { in_black: 0, in_white: 255, gamma: 1.0, out_black: 0, out_white: 100, channels: None });
         let _ = app.update(Message::AdjustSet(op));
         assert_eq!(px(&app, 5, 5), [255, 255, 255, 255], "document untouched while previewing");
         let _ = app.update(Message::AdjustOk);
@@ -5948,6 +5955,17 @@ mod tests {
         assert_eq!(px(&app, 5, 5), [100, 100, 100, 255]);
         let _ = app.update(Message::Undo);
         assert_eq!(px(&app, 5, 5), [255, 255, 255, 255]);
+
+        // One channel: the dialog edits green alone.
+        let _ = app.update(Message::OpenOp(OpKind::Levels));
+        let _ = app.update(Message::AdjustChannel(2));
+        let s = app.adjusting.as_ref().unwrap();
+        let Op::Adjust(full) = &s.op else { unreachable!() };
+        let green = jd_raster::adjust::Adjustment::Levels { in_black: 0, in_white: 255, gamma: 1.0, out_black: 0, out_white: 50, channels: None };
+        let op = Op::Adjust(full.with_channel(s.channel, green));
+        let _ = app.update(Message::AdjustSet(op));
+        let _ = app.update(Message::AdjustOk);
+        assert_eq!(px(&app, 5, 5), [255, 50, 255, 255]);
     }
 
     #[test]
