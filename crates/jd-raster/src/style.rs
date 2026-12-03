@@ -87,6 +87,10 @@ pub struct ColorOverlay {
 pub struct LayerStyle {
     pub drop_shadow: DropShadow,
     pub outer_glow: OuterGlow,
+    /// Same settings as a drop shadow, cast inside the shape (`spread` is Photoshop's Choke).
+    pub inner_shadow: DropShadow,
+    /// A glow in from the shape's edges (`spread` is Photoshop's Choke).
+    pub inner_glow: OuterGlow,
     pub stroke: Stroke,
     pub color_overlay: ColorOverlay,
 }
@@ -97,6 +101,8 @@ impl Default for LayerStyle {
         Self {
             drop_shadow: DropShadow { on: false, color: [0, 0, 0], opacity: 0.75, angle: 120.0, distance: 5.0, spread: 0.0, size: 5.0 },
             outer_glow: OuterGlow { on: false, color: [255, 255, 190], opacity: 0.75, spread: 0.0, size: 5.0 },
+            inner_shadow: DropShadow { on: false, color: [0, 0, 0], opacity: 0.75, angle: 120.0, distance: 5.0, spread: 0.0, size: 5.0 },
+            inner_glow: OuterGlow { on: false, color: [255, 255, 190], opacity: 0.75, spread: 0.0, size: 5.0 },
             stroke: Stroke { on: false, color: [0, 0, 0], opacity: 1.0, size: 3.0, position: StrokePosition::Outside },
             color_overlay: ColorOverlay { on: false, color: [255, 0, 0], opacity: 1.0 },
         }
@@ -106,7 +112,12 @@ impl Default for LayerStyle {
 impl LayerStyle {
     /// No effect is switched on.
     pub fn is_empty(&self) -> bool {
-        !(self.drop_shadow.on || self.outer_glow.on || self.stroke.on || self.color_overlay.on)
+        !(self.drop_shadow.on
+            || self.outer_glow.on
+            || self.inner_shadow.on
+            || self.inner_glow.on
+            || self.stroke.on
+            || self.color_overlay.on)
     }
 }
 
@@ -129,8 +140,47 @@ fn paint(out: &mut TileGrid, mask: &Selection, color: [u8; 3], opacity: f32) {
     }
 }
 
+/// Tints `out` towards `color` through `mask` (coverage x opacity), keeping its alpha: the
+/// inner effects, which only show on the layer's own pixels.
+fn paint_inside(out: &mut TileGrid, shape: &Selection, mask: &Selection, color: [u8; 3], opacity: f32) {
+    let Some([x0, y0, x1, y1]) = shape.bounds() else { return };
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let t = mask.get(x, y) as f32 / 255.0 * opacity;
+            let mut d = out.pixel(x, y);
+            if t <= 0.0 || d[3] == 0 {
+                continue;
+            }
+            for c in 0..3 {
+                d[c] = (d[c] as f32 * (1.0 - t) + color[c] as f32 * t + 0.5) as u8;
+            }
+            out.set_pixel(x, y, d);
+        }
+    }
+}
+
+/// Everything outside the shape, moved by (dx, dy), grown by `grow` and blurred by `blur`:
+/// what the inner effects draw with. Off the canvas counts as outside.
+// shortcut: growing and blurring only see the canvas, so a layer filling the canvas gets no
+// inner glow along the canvas edge (Photoshop gives one); pad the selection if that matters.
+fn outside(shape: &Selection, dx: i32, dy: i32, grow: u32, blur: f32) -> Selection {
+    let (w, h) = (shape.width(), shape.height());
+    let mut m = Selection::from_fn(w, h, [0, 0, w, h], |x, y| {
+        let (sx, sy) = (x as i64 - dx as i64, y as i64 - dy as i64);
+        if sx < 0 || sy < 0 { 255 } else { 255 - shape.get(sx as u32, sy as u32) }
+    });
+    if grow > 0 {
+        m = m.expand(grow);
+    }
+    if blur >= 0.5 {
+        m = m.feather(blur / 2.0);
+    }
+    m
+}
+
 /// The layer's pixels with its effects, bottom to top: drop shadow, outer glow, the pixels
-/// (with colour overlay), stroke. Only on-canvas content casts effects.
+/// (with colour overlay), inner glow, inner shadow, stroke. Only on-canvas content casts
+/// effects.
 pub fn render(pixels: &TileGrid, style: &LayerStyle) -> TileGrid {
     if style.is_empty() {
         return pixels.clone();
@@ -182,6 +232,20 @@ pub fn render(pixels: &TileGrid, style: &LayerStyle) -> TileGrid {
         composite_over(&mut out, &tinted);
     } else {
         composite_over(&mut out, pixels);
+    }
+
+    let g = style.inner_glow;
+    if g.on && g.opacity > 0.0 && g.size > 0.0 {
+        let m = outside(&shape, 0, 0, (g.size * g.spread).round() as u32, g.size * (1.0 - g.spread));
+        paint_inside(&mut out, &shape, &m, g.color, g.opacity);
+    }
+
+    let s = style.inner_shadow;
+    if s.on && s.opacity > 0.0 {
+        let a = s.angle.to_radians();
+        let (dx, dy) = ((-a.cos() * s.distance).round() as i32, (a.sin() * s.distance).round() as i32);
+        let m = outside(&shape, dx, dy, (s.size * s.spread).round() as u32, s.size * (1.0 - s.spread));
+        paint_inside(&mut out, &shape, &m, s.color, s.opacity);
     }
 
     let st = style.stroke;
@@ -297,6 +361,24 @@ mod tests {
         assert_eq!(out.pixel(50, 50), [0, 0, 255, 255]);
         assert!(out.pixel(36, 50)[3] > 0, "glow around the shape");
         assert_eq!(out.pixel(5, 5)[3], 0);
+    }
+
+    #[test]
+    fn inner_shadow_and_glow_stay_inside() {
+        let mut style = LayerStyle::default();
+        style.inner_shadow = DropShadow { on: true, distance: 5.0, size: 0.0, opacity: 1.0, ..style.inner_shadow };
+        let out = render(&square(), &style);
+        // Light from the upper left: the shadow lines the top-left inner edges.
+        assert_eq!(out.pixel(41, 50), [0, 0, 0, 255], "left inner edge");
+        assert_eq!(out.pixel(57, 57), [200, 200, 200, 255], "bottom right untouched");
+        assert_eq!(out.pixel(38, 50)[3], 0, "nothing outside the shape");
+
+        let mut style = LayerStyle::default();
+        style.inner_glow = OuterGlow { on: true, color: [255, 0, 0], opacity: 1.0, size: 4.0, spread: 1.0 };
+        let out = render(&square(), &style);
+        assert_eq!(out.pixel(41, 50), [255, 0, 0, 255], "edges glow");
+        assert_eq!(out.pixel(50, 50), [200, 200, 200, 255], "centre untouched");
+        assert_eq!(out.pixel(38, 50)[3], 0);
     }
 
     #[test]

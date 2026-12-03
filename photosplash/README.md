@@ -156,6 +156,7 @@ left-click in, right-click out.
       and it becomes a new layer, drawn at full size or shrunk to fit the image
 - [x] 6p: \\ shows the layer mask as a red overlay; View > New Guide; Make Work Path asks
       for the tolerance
+- [x] 6r: Inner Shadow and Inner Glow layer effects (saved in .jdp)
 - [x] 6q: Flatpak (`packaging/README.md`), app id `io.github.jamesisboredcoding.jamsdesign.Photosplash`
 - [ ] PSD saving (when someone needs it)
 
@@ -201,7 +202,8 @@ Try it: `cargo run -p jd-io --example demo_doc -- demo.jdp base.jpg top.jpg`
 - Layer styles: effects are rendered on the CPU and cached, so painting on a large styled
   layer is slower; effects hide while the layer is being moved or transformed and come back
   on commit. Shadow and glow use normal blending (Photoshop defaults to Multiply/Screen).
-  Not yet: Bevel, Inner Shadow/Glow, Satin, Gradient/Pattern Overlay.
+  Inner Shadow and Inner Glow use normal blending too, and a layer that fills the whole canvas
+  gets no inner glow along the canvas edge. Not yet: Bevel, Satin, Gradient/Pattern Overlay.
 - Remove Background works on the active layer and hides the background with a layer mask
   (it replaces a mask the layer already had). It takes about 1.5 s per image on a 12-core
   CPU; complex hair/fur edges are softer than remove.bg. The download has no progress bar yet.

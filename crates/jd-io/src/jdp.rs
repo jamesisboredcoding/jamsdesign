@@ -30,7 +30,7 @@ use std::sync::Arc;
 use jd_raster::adjust::Adjustment;
 use jd_raster::mask::Mask;
 use jd_raster::path::{Anchor, SubPath, VectorPath};
-use jd_raster::style::{LayerStyle, StrokePosition};
+use jd_raster::style::{DropShadow, LayerStyle, OuterGlow, StrokePosition};
 use jd_raster::text::{Align, TextLayer};
 use jd_raster::{BlendMode, BlendSpace, Document, TILE_SIZE, Tile, TileGrid, composite};
 use serde::{Deserialize, Serialize};
@@ -226,6 +226,8 @@ struct TextEntry {
 struct StyleEntry {
     drop_shadow: Option<EffectEntry>,
     outer_glow: Option<EffectEntry>,
+    inner_shadow: Option<EffectEntry>,
+    inner_glow: Option<EffectEntry>,
     stroke: Option<EffectEntry>,
     color_overlay: Option<EffectEntry>,
 }
@@ -254,15 +256,19 @@ impl StyleEntry {
         if *s == LayerStyle::default() {
             return None;
         }
-        let (d, g, k, o) = (s.drop_shadow, s.outer_glow, s.stroke, s.color_overlay);
+        let (k, o) = (s.stroke, s.color_overlay);
+        let shadow = |d: DropShadow| EffectEntry {
+            on: d.on, color: d.color, opacity: d.opacity, angle: Some(d.angle), distance: Some(d.distance),
+            spread: Some(d.spread), size: Some(d.size), position: None,
+        };
+        let glow = |g: OuterGlow| EffectEntry {
+            on: g.on, color: g.color, opacity: g.opacity, spread: Some(g.spread), size: Some(g.size), ..Default::default()
+        };
         Some(Self {
-            drop_shadow: Some(EffectEntry {
-                on: d.on, color: d.color, opacity: d.opacity, angle: Some(d.angle), distance: Some(d.distance),
-                spread: Some(d.spread), size: Some(d.size), position: None,
-            }),
-            outer_glow: Some(EffectEntry {
-                on: g.on, color: g.color, opacity: g.opacity, spread: Some(g.spread), size: Some(g.size), ..Default::default()
-            }),
+            drop_shadow: Some(shadow(s.drop_shadow)),
+            outer_glow: Some(glow(s.outer_glow)),
+            inner_shadow: Some(shadow(s.inner_shadow)),
+            inner_glow: Some(glow(s.inner_glow)),
             stroke: Some(EffectEntry {
                 on: k.on, color: k.color, opacity: k.opacity, size: Some(k.size), position: Some(k.position.key().into()),
                 ..Default::default()
@@ -275,19 +281,29 @@ impl StyleEntry {
         let mut s = LayerStyle::default();
         let unit = |v: f32| v.clamp(0.0, 1.0);
         let px = |v: f32| v.clamp(0.0, 250.0);
-        if let Some(e) = &self.drop_shadow {
-            let d = &mut s.drop_shadow;
+        let shadow = |e: &EffectEntry, d: &mut DropShadow| {
             (d.on, d.color, d.opacity) = (e.on, e.color, unit(e.opacity));
             d.angle = e.angle.unwrap_or(d.angle);
             d.distance = px(e.distance.unwrap_or(d.distance));
             d.spread = unit(e.spread.unwrap_or(d.spread));
             d.size = px(e.size.unwrap_or(d.size));
-        }
-        if let Some(e) = &self.outer_glow {
-            let g = &mut s.outer_glow;
+        };
+        let glow = |e: &EffectEntry, g: &mut OuterGlow| {
             (g.on, g.color, g.opacity) = (e.on, e.color, unit(e.opacity));
             g.spread = unit(e.spread.unwrap_or(g.spread));
             g.size = px(e.size.unwrap_or(g.size));
+        };
+        if let Some(e) = &self.drop_shadow {
+            shadow(e, &mut s.drop_shadow);
+        }
+        if let Some(e) = &self.outer_glow {
+            glow(e, &mut s.outer_glow);
+        }
+        if let Some(e) = &self.inner_shadow {
+            shadow(e, &mut s.inner_shadow);
+        }
+        if let Some(e) = &self.inner_glow {
+            glow(e, &mut s.inner_glow);
         }
         if let Some(e) = &self.stroke {
             let k = &mut s.stroke;
@@ -647,6 +663,9 @@ mod tests {
         style.stroke.size = 7.0;
         style.stroke.position = StrokePosition::Center;
         style.drop_shadow.angle = 45.0;
+        style.inner_shadow.on = true;
+        style.inner_shadow.distance = 12.0;
+        style.inner_glow.spread = 0.4;
         doc.layer_mut(id).unwrap().style = style;
         let bytes = write(&doc, std::io::Cursor::new(Vec::new())).unwrap().into_inner();
         let back = read("t", std::io::Cursor::new(bytes)).unwrap();

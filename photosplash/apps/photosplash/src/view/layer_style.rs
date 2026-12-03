@@ -13,14 +13,16 @@ use jd_ui::widget::bold;
 use crate::app::{Dialog, Message, Photo};
 
 /// Left-hand list: Blending Options, then the effects in Photoshop's order.
-const TABS: [&str; 5] = ["Blending Options", "Stroke", "Color Overlay", "Outer Glow", "Drop Shadow"];
+const TABS: [&str; 7] = ["Blending Options", "Stroke", "Inner Shadow", "Inner Glow", "Color Overlay", "Outer Glow", "Drop Shadow"];
 
 fn is_on(s: &LayerStyle, tab: u8) -> Option<bool> {
     match tab {
         1 => Some(s.stroke.on),
-        2 => Some(s.color_overlay.on),
-        3 => Some(s.outer_glow.on),
-        4 => Some(s.drop_shadow.on),
+        2 => Some(s.inner_shadow.on),
+        3 => Some(s.inner_glow.on),
+        4 => Some(s.color_overlay.on),
+        5 => Some(s.outer_glow.on),
+        6 => Some(s.drop_shadow.on),
         _ => None,
     }
 }
@@ -28,9 +30,11 @@ fn is_on(s: &LayerStyle, tab: u8) -> Option<bool> {
 fn set_on(mut s: LayerStyle, tab: u8, on: bool) -> LayerStyle {
     match tab {
         1 => s.stroke.on = on,
-        2 => s.color_overlay.on = on,
-        3 => s.outer_glow.on = on,
-        4 => s.drop_shadow.on = on,
+        2 => s.inner_shadow.on = on,
+        3 => s.inner_glow.on = on,
+        4 => s.color_overlay.on = on,
+        5 => s.outer_glow.on = on,
+        6 => s.drop_shadow.on = on,
         _ => {}
     }
     s
@@ -144,13 +148,33 @@ pub fn body<'a>(app: &'a Photo, d: &'a Dialog) -> Element<'a, Message> {
         .spacing(12)
         .into(),
         2 => column![
+            heading("Inner Shadow"),
+            number("Opacity", s.inner_shadow.opacity, 0.0..=1.0, "%", s, |s, v| s.inner_shadow.opacity = v),
+            number("Angle", s.inner_shadow.angle, -180.0..=180.0, "°", s, |s, v| s.inner_shadow.angle = v),
+            number("Distance", s.inner_shadow.distance, 0.0..=150.0, "px", s, |s, v| s.inner_shadow.distance = v),
+            number("Choke", s.inner_shadow.spread, 0.0..=1.0, "%", s, |s, v| s.inner_shadow.spread = v),
+            number("Size", s.inner_shadow.size, 0.0..=150.0, "px", s, |s, v| s.inner_shadow.size = v),
+            colour(app, s.inner_shadow.color, s, |s, c| s.inner_shadow.color = c),
+        ]
+        .spacing(12)
+        .into(),
+        3 => column![
+            heading("Inner Glow"),
+            number("Opacity", s.inner_glow.opacity, 0.0..=1.0, "%", s, |s, v| s.inner_glow.opacity = v),
+            number("Choke", s.inner_glow.spread, 0.0..=1.0, "%", s, |s, v| s.inner_glow.spread = v),
+            number("Size", s.inner_glow.size, 0.0..=150.0, "px", s, |s, v| s.inner_glow.size = v),
+            colour(app, s.inner_glow.color, s, |s, c| s.inner_glow.color = c),
+        ]
+        .spacing(12)
+        .into(),
+        4 => column![
             heading("Color Overlay"),
             number("Opacity", s.color_overlay.opacity, 0.0..=1.0, "%", s, |s, v| s.color_overlay.opacity = v),
             colour(app, s.color_overlay.color, s, |s, c| s.color_overlay.color = c),
         ]
         .spacing(12)
         .into(),
-        3 => column![
+        5 => column![
             heading("Outer Glow"),
             number("Opacity", s.outer_glow.opacity, 0.0..=1.0, "%", s, |s, v| s.outer_glow.opacity = v),
             number("Spread", s.outer_glow.spread, 0.0..=1.0, "%", s, |s, v| s.outer_glow.spread = v),
@@ -159,7 +183,7 @@ pub fn body<'a>(app: &'a Photo, d: &'a Dialog) -> Element<'a, Message> {
         ]
         .spacing(12)
         .into(),
-        4 => column![
+        6 => column![
             heading("Drop Shadow"),
             number("Opacity", s.drop_shadow.opacity, 0.0..=1.0, "%", s, |s, v| s.drop_shadow.opacity = v),
             number("Angle", s.drop_shadow.angle, -180.0..=180.0, "°", s, |s, v| s.drop_shadow.angle = v),
@@ -205,6 +229,6 @@ pub fn body<'a>(app: &'a Photo, d: &'a Dialog) -> Element<'a, Message> {
         container(settings).width(Fill).padding(Padding::from([4, 4])),
     ]
     .spacing(16)
-    .height(260)
+    .height(300)
     .into()
 }
