@@ -140,8 +140,8 @@ fn paint(out: &mut TileGrid, mask: &Selection, color: [u8; 3], opacity: f32) {
     }
 }
 
-/// Tints `out` towards `color` through `mask` (coverage x opacity), keeping its alpha: the
-/// inner effects, which only show on the layer's own pixels.
+/// Tints the layer's pixels in `out` towards `color` through `mask` (coverage x opacity),
+/// keeping their alpha: the inner effects.
 fn paint_inside(out: &mut TileGrid, shape: &Selection, mask: &Selection, color: [u8; 3], opacity: f32) {
     let Some([x0, y0, x1, y1]) = shape.bounds() else { return };
     for y in y0..y1 {
@@ -160,12 +160,17 @@ fn paint_inside(out: &mut TileGrid, shape: &Selection, mask: &Selection, color: 
 }
 
 /// Everything outside the shape, moved by (dx, dy), grown by `grow` and blurred by `blur`:
-/// what the inner effects draw with. Off the canvas counts as outside.
+/// what the inner effects draw with. Off the canvas counts as outside. Only worked out near
+/// the shape (its bounds, padded by how far growing, blurring and the offset reach), so the
+/// cost follows the layer's size, not the canvas's.
 // shortcut: growing and blurring only see the canvas, so a layer filling the canvas gets no
 // inner glow along the canvas edge (Photoshop gives one); pad the selection if that matters.
 fn outside(shape: &Selection, dx: i32, dy: i32, grow: u32, blur: f32) -> Selection {
     let (w, h) = (shape.width(), shape.height());
-    let mut m = Selection::from_fn(w, h, [0, 0, w, h], |x, y| {
+    let Some([x0, y0, x1, y1]) = shape.bounds() else { return Selection::empty(w, h) };
+    let pad = grow + (2.0 * blur).ceil() as u32 + dx.unsigned_abs() + dy.unsigned_abs() + 2;
+    let area = [x0.saturating_sub(pad), y0.saturating_sub(pad), x1.saturating_add(pad), y1.saturating_add(pad)];
+    let mut m = Selection::from_fn(w, h, area, |x, y| {
         let (sx, sy) = (x as i64 - dx as i64, y as i64 - dy as i64);
         if sx < 0 || sy < 0 { 255 } else { 255 - shape.get(sx as u32, sy as u32) }
     });
@@ -217,7 +222,7 @@ pub fn render(pixels: &TileGrid, style: &LayerStyle) -> TileGrid {
     }
 
     let o = style.color_overlay;
-    if o.on && o.opacity > 0.0 {
+    let mut content = if o.on && o.opacity > 0.0 {
         let mut tinted = pixels.clone();
         let tiles: Vec<(u32, u32)> = pixels.iter().map(|(x, y, _)| (x, y)).collect();
         for (tx, ty) in tiles {
@@ -229,24 +234,25 @@ pub fn render(pixels: &TileGrid, style: &LayerStyle) -> TileGrid {
                 }
             }
         }
-        composite_over(&mut out, &tinted);
+        tinted
     } else {
-        composite_over(&mut out, pixels);
-    }
+        pixels.clone()
+    };
 
+    // Inner effects tint the layer's own pixels, before they go over the outer effects.
     let g = style.inner_glow;
     if g.on && g.opacity > 0.0 && g.size > 0.0 {
         let m = outside(&shape, 0, 0, (g.size * g.spread).round() as u32, g.size * (1.0 - g.spread));
-        paint_inside(&mut out, &shape, &m, g.color, g.opacity);
+        paint_inside(&mut content, &shape, &m, g.color, g.opacity);
     }
-
     let s = style.inner_shadow;
     if s.on && s.opacity > 0.0 {
         let a = s.angle.to_radians();
         let (dx, dy) = ((-a.cos() * s.distance).round() as i32, (a.sin() * s.distance).round() as i32);
         let m = outside(&shape, dx, dy, (s.size * s.spread).round() as u32, s.size * (1.0 - s.spread));
-        paint_inside(&mut out, &shape, &m, s.color, s.opacity);
+        paint_inside(&mut content, &shape, &m, s.color, s.opacity);
     }
+    composite_over(&mut out, &content);
 
     let st = style.stroke;
     if st.on && st.opacity > 0.0 && st.size >= 0.5 {
@@ -379,6 +385,23 @@ mod tests {
         assert_eq!(out.pixel(41, 50), [255, 0, 0, 255], "edges glow");
         assert_eq!(out.pixel(50, 50), [200, 200, 200, 255], "centre untouched");
         assert_eq!(out.pixel(38, 50)[3], 0);
+    }
+
+    #[test]
+    fn inner_effects_leave_the_outer_ones_alone() {
+        // Two blocks: the gap between them is inside the bounds but not the shape.
+        let mut g = TileGrid::empty(100, 100);
+        for y in 40..60 {
+            for x in (20..40).chain(60..80) {
+                g.set_pixel(x, y, [200, 200, 200, 255]);
+            }
+        }
+        let mut style = LayerStyle::default();
+        style.outer_glow = OuterGlow { on: true, color: [0, 0, 255], opacity: 1.0, size: 30.0, spread: 1.0 };
+        style.inner_glow = OuterGlow { on: true, color: [255, 0, 0], opacity: 1.0, size: 4.0, spread: 1.0 };
+        let out = render(&g, &style);
+        assert_eq!(out.pixel(50, 50), [0, 0, 255, 255], "the outer glow keeps its colour");
+        assert_eq!(out.pixel(21, 50), [255, 0, 0, 255]);
     }
 
     #[test]
