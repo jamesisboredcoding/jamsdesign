@@ -208,7 +208,7 @@ Try it: `cargo run -p jd-io --example demo_doc -- demo.jdp base.jpg top.jpg`
   layer that fills the whole canvas gets no inner glow along the canvas edge. Not yet: Bevel, Satin, Gradient/Pattern Overlay.
 - Remove Background works on the active layer and hides the background with a layer mask
   (it replaces a mask the layer already had). It takes about 1.5 s per image on a 12-core
-  CPU; complex hair/fur edges are softer than remove.bg. The download has no progress bar yet.
+  CPU; complex hair/fur edges are softer than remove.bg. The download shows its progress in percent.
 - Groups: inside a group that isn't plain Pass Through (another blend mode, or opacity /
   mask / effects on the group), Move and Free Transform show the result when committed
   rather than while dragging. Copying a group to another document isn't supported yet.

@@ -750,6 +750,8 @@ pub enum Message {
     // Image > Remove Background
     RemoveBackground,
     ModelDownloaded(Result<(), String>),
+    /// The model download, in percent.
+    ModelProgress(u8),
     BackgroundMask { doc: u64, layer: LayerId, result: Result<std::sync::Arc<Vec<u8>>, String> },
 
     // Snapping
@@ -2346,6 +2348,11 @@ impl Photo {
                 }
                 return self.start_background_removal();
             }
+            Message::ModelProgress(pct) => {
+                if self.removing_background {
+                    self.info(format!("Downloading the background removal model ({} MB)… {pct}%", jd_ai::ISNET.size / 1_000_000));
+                }
+            }
             Message::ModelDownloaded(result) => match result {
                 Ok(()) => {
                     self.removing_background = false;
@@ -3592,7 +3599,23 @@ impl Photo {
         if d.kind == DialogKind::ModelDownload {
             self.removing_background = true;
             self.info(format!("Downloading the background removal model ({} MB)…", jd_ai::ISNET.size / 1_000_000));
-            return Task::perform(async { jd_ai::ISNET.download(|_| {}) }, Message::ModelDownloaded);
+            // On its own thread (it blocks), reporting each new percent.
+            // The stream ends when the thread drops its sender.
+            let stream = iced::stream::channel(16, async |mut out: iced::futures::channel::mpsc::Sender<Message>| {
+                std::thread::spawn(move || {
+                    use iced::futures::{SinkExt, executor::block_on};
+                    let mut last = 0;
+                    let done = jd_ai::ISNET.download(|got| {
+                        let pct = (got * 100 / jd_ai::ISNET.size.max(1)).min(100) as u8;
+                        if pct != last {
+                            last = pct;
+                            let _ = block_on(out.send(Message::ModelProgress(pct)));
+                        }
+                    });
+                    let _ = block_on(out.send(Message::ModelDownloaded(done)));
+                });
+            });
+            return Task::run(stream, |m| m);
         }
         if let Some(o) = d.original {
             // The layer already shows the new settings; record the old ones as one undo step.
@@ -6417,6 +6440,16 @@ mod tests {
         assert_eq!(app.document().unwrap().active().unwrap().name, "Sky");
         let _ = app.update(Message::Undo);
         assert_eq!(app.document().unwrap().active().unwrap().name, "Layer 1");
+    }
+
+    #[test]
+    fn model_download_shows_its_progress() {
+        let mut app = app_with_doc(10, 10);
+        let _ = app.update(Message::ModelProgress(40));
+        assert!(app.notice.is_none(), "nothing downloading: ignored");
+        app.removing_background = true;
+        let _ = app.update(Message::ModelProgress(40));
+        assert!(app.notice.as_ref().unwrap().text.ends_with("40%"));
     }
 
     #[test]
