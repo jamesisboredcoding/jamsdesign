@@ -616,6 +616,8 @@ pub struct Photo {
     pub options_pointer: Point,
     /// Command search (search icon / Ctrl+F): the query, while open.
     pub palette: Option<String>,
+    /// How far the marching ants have marched (0..8 px), stepped by `AntsTick`.
+    pub ants_phase: u8,
     /// File > Place of a .jdb with several frames: which one to place.
     pub place_picker: Option<PlacePicker>,
     /// Pointer over the dock, to place the layer right-click menu.
@@ -881,6 +883,8 @@ pub enum Message {
     /// One frame of `place_picker` chosen (by index).
     PlaceFrame(usize),
     ToggleMaskOverlay,
+    /// Moves the marching ants on (several times a second while there's a selection).
+    AntsTick,
     /// Place this file: an image or document, or a Blobr design.
     PlacePath(PathBuf),
     CancelPlaceFrame,
@@ -1072,6 +1076,22 @@ fn centred(src: &TileGrid, w: u32, h: u32) -> TileGrid {
     jd_raster::transform::place(src, w, h, dx, dy)
 }
 
+/// A tick every 120 ms for the marching ants. iced has no timer without an async runtime, so
+/// a thread sleeps; it ends when the subscription goes (its sends start failing).
+fn ants_ticks() -> impl iced::futures::Stream<Item = Message> {
+    iced::stream::channel(1, async |mut out: iced::futures::channel::mpsc::Sender<Message>| {
+        std::thread::spawn(move || {
+            use iced::futures::{SinkExt, executor::block_on};
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(120));
+                if block_on(out.send(Message::AntsTick)).is_err() {
+                    break;
+                }
+            }
+        });
+    })
+}
+
 /// Blobr's file extension.
 const BLOBR_EXTENSION: &str = "jdb";
 
@@ -1173,6 +1193,7 @@ impl Photo {
             font_filter: String::new(),
             options_pointer: Point::ORIGIN,
             palette: None,
+            ants_phase: 0,
             place_picker: None,
             dock_pointer: Point::ORIGIN,
             clone_source: None,
@@ -1307,6 +1328,11 @@ impl Photo {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        // Several a second: nothing else to do (no thumbnails to check).
+        if let Message::AntsTick = message {
+            self.ants_phase = (self.ants_phase + 7) % 8;
+            return Task::none();
+        }
         let task = self.handle(message);
         self.refresh_thumbnails();
         task
@@ -1776,6 +1802,7 @@ impl Photo {
                 );
             }
             Message::CancelPlaceFrame => self.place_picker = None,
+            Message::AntsTick => {}
             Message::ToggleMaskOverlay => {
                 if self.document().and_then(|d| d.active()).is_some_and(|l| l.mask.is_some()) {
                     self.mask_overlay = !self.mask_overlay;
@@ -3402,6 +3429,11 @@ impl Photo {
             } else {
                 Subscription::none()
             },
+            if self.document().is_some_and(|d| d.selection.is_some()) && !self.home {
+                Subscription::run(ants_ticks)
+            } else {
+                Subscription::none()
+            },
             window::resize_events().map(|(_, size)| Message::WindowResized(size)),
             window::close_requests().map(|_| Message::RequestQuit),
             // Only fires on X11: winit 0.30 has no Wayland drag-and-drop yet.
@@ -3742,6 +3774,7 @@ impl Photo {
                 | Message::DragOver(_)
                 | Message::AdjustPreviewReady(..)
                 | Message::Key(_)
+                | Message::AntsTick
                 | Message::Noop
         )
     }
@@ -3750,6 +3783,7 @@ impl Photo {
         matches!(
             m,
             Message::MoveBegin(_)
+                | Message::AntsTick
                 | Message::RefreshRecent
                 | Message::RecentLoaded(_)
                 | Message::MoveTo(_)
@@ -6440,6 +6474,16 @@ mod tests {
         assert_eq!(app.document().unwrap().active().unwrap().name, "Sky");
         let _ = app.update(Message::Undo);
         assert_eq!(app.document().unwrap().active().unwrap().name, "Layer 1");
+    }
+
+    #[test]
+    fn ants_march_without_touching_anything_else() {
+        let mut app = app_with_doc(10, 10);
+        let _ = app.update(Message::AntsTick);
+        assert_eq!(app.ants_phase, 7);
+        let _ = app.update(Message::AntsTick);
+        assert_eq!(app.ants_phase, 6);
+        assert!(Photo::keeps_field(&Message::AntsTick) && Photo::keeps_transform(&Message::AntsTick));
     }
 
     #[test]

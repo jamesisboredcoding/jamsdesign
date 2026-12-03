@@ -26,7 +26,7 @@ use crate::transform::{Handle, Kind};
 #[derive(Default)]
 pub struct Ants {
     outline: RefCell<Option<(u64, Arc<Vec<Segment>>)>>,
-    key: Cell<Option<(u64, [u32; 9])>>,
+    key: Cell<Option<(u64, [u32; 10])>>,
     cache: canvas::Cache,
 }
 
@@ -172,6 +172,7 @@ pub fn view(app: &Photo) -> Element<'_, Message> {
         select_mode: app.select.mode,
         selection: doc.selection.as_ref(),
         ants: &open.ants,
+        ants_phase: app.ants_phase as f32,
         transform: session.map(|t| TransformView {
             kind: t.kind,
             corners: t.corners(),
@@ -341,6 +342,7 @@ struct Overlay<'a> {
     select_mode: Combine,
     selection: Option<&'a jd_raster::selection::Selection>,
     ants: &'a Ants,
+    ants_phase: f32,
     transform: Option<TransformView>,
     /// A dialog or menu is open over the canvas: show the normal arrow (the canvas would
     /// otherwise hide the cursor under it for brush tools) and no brush outline.
@@ -822,7 +824,7 @@ impl canvas::Program<Message> for Overlay<'_> {
             let m = self.transform.map_or(Affine::IDENTITY, |t| t.affine);
             let key = (
                 sel.id(),
-                [self.origin.x, self.origin.y, self.zoom, m.a, m.b, m.c, m.d, m.e, m.f].map(f32::to_bits),
+                [self.origin.x, self.origin.y, self.zoom, m.a, m.b, m.c, m.d, m.e, m.f, self.ants_phase].map(f32::to_bits),
             );
             if self.ants.key.get() != Some(key) {
                 self.ants.cache.clear();
@@ -838,7 +840,7 @@ impl canvas::Program<Message> for Overlay<'_> {
                         (self.to_screen(Point::new(x0, y0)), self.to_screen(Point::new(x1, y1)))
                     })
                     .collect();
-                ants(frame, &lines);
+                ants(frame, &lines, self.ants_phase);
             }));
         }
 
@@ -874,7 +876,7 @@ impl canvas::Program<Message> for Overlay<'_> {
                     vec![a, Point::new(b.x, a.y), b, Point::new(a.x, b.y)]
                 }
             };
-            ants(&mut frame, &closed(&points));
+            ants(&mut frame, &closed(&points), self.ants_phase);
         }
         if let Some(poly) = &state.poly {
             let mut pts: Vec<Point> = poly.points.iter().map(|&p| self.to_screen(p)).collect();
@@ -885,7 +887,7 @@ impl canvas::Program<Message> for Overlay<'_> {
                 let close = Path::line(pts[pts.len() - 1], pts[0]);
                 frame.stroke(&close, Stroke::default().with_width(1.0).with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.4)));
             }
-            ants(&mut frame, &std::mem::take(&mut lines));
+            ants(&mut frame, &std::mem::take(&mut lines), self.ants_phase);
             let start = Path::circle(pts[0], 4.0);
             frame.stroke(&start, Stroke::default().with_width(1.5).with_color(ACCENT_PRIMARY));
         }
@@ -1310,7 +1312,9 @@ fn finish_polygon(poly: PolyDrag) -> Option<Message> {
 /// image. Dashes are cut here rather than with the renderer's dash option, which joins up
 /// separate outline pieces (it drew stray lines across selections). The dash phase comes
 /// from screen position, so neighbouring segments continue the same pattern.
-fn ants(frame: &mut Frame, lines: &[(Point, Point)]) {
+/// White line with black dashes; `phase` (screen px) shifts the dashes, which is what makes
+/// them march.
+fn ants(frame: &mut Frame, lines: &[(Point, Point)], phase: f32) {
     const ON: f32 = 4.0;
     const PERIOD: f32 = 8.0;
     let solid = Path::new(|b| {
@@ -1328,7 +1332,7 @@ fn ants(frame: &mut Frame, lines: &[(Point, Point)]) {
                 continue;
             }
             let (ux, uy) = (dx / len, dy / len);
-            let mut t = -((a.x + a.y).rem_euclid(PERIOD));
+            let mut t = -((a.x + a.y + phase).rem_euclid(PERIOD));
             while t < len {
                 let (s0, s1) = (t.max(0.0), (t + ON).min(len));
                 if s1 > s0 {
