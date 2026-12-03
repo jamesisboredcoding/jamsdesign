@@ -88,12 +88,16 @@ batch. See [ROADMAP.md](ROADMAP.md) for how it was built and what each step cove
 
 ## Agents (MCP)
 
-`blobr-mcp` lets Claude Code and other MCP clients build and edit designs, with no call limit:
+`blobr-mcp` lets Claude Code and other MCP clients build and edit designs, with no call limit.
+It comes with the Flatpak, so once Blobr is installed, one command sets it up:
 
 ```sh
-cargo build --release -p blobr-mcp
-claude mcp add blobr -- "$PWD/target/release/blobr-mcp"
+claude mcp add --scope user blobr -- flatpak run --command=blobr-mcp io.github.jamesisboredcoding.jamsdesign.Blobr
 ```
+
+Other MCP clients take the same command (`flatpak run --command=blobr-mcp io.github.jamesisboredcoding.jamsdesign.Blobr`).
+From a source checkout instead: `cargo build --release -p blobr-mcp`, then
+`claude mcp add blobr -- "$PWD/target/release/blobr-mcp"`.
 
 While Blobr is running the tools work on its active tab, and each change is an undo step there.
 Otherwise they work on files of their own. Details: [apps/blobr-mcp/README.md](apps/blobr-mcp/README.md).

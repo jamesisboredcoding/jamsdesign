@@ -4,12 +4,17 @@ An MCP server that lets AI agents (Claude Code and others) read and edit Blobr d
 
 ## Set up
 
-Build it once, then register the binary (building inside the MCP startup would time out):
+It comes with Blobr's Flatpak. With Blobr installed, register it in one command:
+
+    claude mcp add --scope user blobr -- flatpak run --command=blobr-mcp io.github.jamesisboredcoding.jamsdesign.Blobr
+
+It updates with the app. Restart Claude Code, and the `blobr` tools appear.
+
+From a source checkout, build it once, then register the binary (building inside the MCP
+startup would time out), and rebuild after pulling changes:
 
     cargo build --release -p blobr-mcp
     claude mcp add blobr -- "$PWD/target/release/blobr-mcp"
-
-Restart Claude Code, and the `blobr` tools appear. Rebuild after pulling changes.
 
 ## Modes
 

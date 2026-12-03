@@ -88,6 +88,12 @@ Blobr is available as a Flatpak with automatic updates:
 flatpak install --user https://jamesisboredcoding.github.io/jamsdesign/flatpak/blobr.flatpakref
 ```
 
+Its MCP server comes with it. To let Claude Code design in Blobr:
+
+```sh
+claude mcp add --scope user blobr -- flatpak run --command=blobr-mcp io.github.jamesisboredcoding.jamsdesign.Blobr
+```
+
 To build from source, you need a recent stable Rust toolchain (edition 2024) and a Linux desktop with a Vulkan-capable GPU.
 Cinematica also needs the system FFmpeg development libraries.
 

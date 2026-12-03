@@ -180,6 +180,8 @@
           <a class="btn btn-primary" href="flatpak/blobr.flatpakref">Install Blobr</a>
 <pre><code>flatpak install --user https://jamesisboredcoding.github.io/jamsdesign/flatpak/blobr.flatpakref</code></pre>
           <p class="muted">Signed with the <a href="flatpak/jamsdesign.flatpakrepo">jamsdesign repo</a> key.</p>
+          <p>Then let Claude Code and other AI agents design in Blobr: its MCP server comes with it.</p>
+<pre><code>claude mcp add --scope user blobr -- flatpak run --command=blobr-mcp io.github.jamesisboredcoding.jamsdesign.Blobr</code></pre>
         </div>
         <div class="install-card">
           <h4>From source</h4>
