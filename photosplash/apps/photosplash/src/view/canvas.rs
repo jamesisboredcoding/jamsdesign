@@ -141,6 +141,21 @@ pub fn view(app: &Photo) -> Element<'_, Message> {
         scene.retain = retain;
     }
 
+    // The Backslash key: the active layer's mask in red, at 50%, over everything.
+    if app.mask_overlay
+        && app.mask_view.is_none()
+        && let Some(mask) = doc.active().and_then(|l| l.mask.as_ref())
+    {
+        scene.layers.push(jd_gpu::SceneLayer {
+            visible: true,
+            opacity: 0.5,
+            blend: jd_raster::BlendMode::Normal,
+            dissolve_seed: 0,
+            transform: jd_gpu::IDENTITY,
+            tiles: mask.overlay().iter_all().map(|(x, y, t)| ([x, y], t.clone())).collect(),
+        });
+    }
+
     let pixels = Shader::new(Pixels { scene: Arc::new(scene), origin, zoom }).width(Fill).height(Fill);
 
     let overlay = Canvas::new(Overlay {

@@ -263,6 +263,32 @@ pub fn small(app: &Photo) -> Option<Element<'_, Message>> {
             .spacing(8)
             .into(),
         ),
+        DialogKind::NewGuide => {
+            let side = |label: &'static str, vertical: bool| {
+                button(text(label).size(TEXT_SIZE_SMALL))
+                    .padding(Padding::from([4, 10]))
+                    .style(style::ghost(d.constrain == vertical))
+                    .on_press_maybe((d.constrain != vertical).then_some(Message::DialogConstrain))
+            };
+            (
+                "New Guide",
+                column![
+                    row![side("Horizontal", false), side("Vertical", true)].spacing(6),
+                    field(if d.constrain { "Position from the left (px)" } else { "Position from the top (px)" }, &d.a, Message::DialogA),
+                ]
+                .spacing(10)
+                .into(),
+            )
+        }
+        DialogKind::MakeWorkPath => (
+            "Make Work Path",
+            column![
+                field("Tolerance (px)", &d.a, Message::DialogA),
+                text("Lower follows the selection more closely, with more anchor points.").size(TEXT_SIZE_SMALL).color(TEXT_MUTED),
+            ]
+            .spacing(10)
+            .into(),
+        ),
         kind => {
             let (title, label) = match kind {
                 DialogKind::Expand => ("Expand Selection", "Expand by (px)"),

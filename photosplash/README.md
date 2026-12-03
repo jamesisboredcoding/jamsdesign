@@ -154,13 +154,15 @@ left-click in, right-click out.
       modes, and nested groups (Pass Through kept)
 - [x] 6o: File > Place a Blobr design (.jdb): pick one of its frames (when there are several)
       and it becomes a new layer, drawn at full size or shrunk to fit the image
+- [x] 6p: \\ shows the layer mask as a red overlay; View > New Guide; Make Work Path asks
+      for the tolerance
 - [ ] 6: Flatpak, PSD saving
 
 ## App icon
 
 The logo is the suite artwork at `../img/photosplash.svg` (embedded at build time). It shows in
 the title bar and as the window icon. On Wayland, KDE takes the taskbar icon from a desktop
-entry matching the app id `dev.jamsdesign.Photosplash`: run `packaging/install-desktop.sh
+entry matching the app id `io.github.jamesisboredcoding.jamsdesign.Photosplash`: run `packaging/install-desktop.sh
 [binary]` once to install it for your user (defaults to the workspace's `../target/release/photosplash`).
 
 ## Selections and transforms
@@ -193,9 +195,8 @@ Try it: `cargo run -p jd-io --example demo_doc -- demo.jdp base.jpg top.jpg`
   (Crop works like Photoshop with "Delete Cropped Pixels" off), but canvas rotate/flip,
   Image Size, merges and flatten only see the canvas and drop it. Shapes are
   raster (not editable vector layers). Spot Healing runs when the stroke ends and blocks
-  the UI briefly on big strokes (about 0.5 s for a 240 px blob). Guides can't be placed by
-  number (no View > New Guide dialog) and the ruler origin can't be moved; rulers are in
-  pixels only.
+  the UI briefly on big strokes (about 0.5 s for a 240 px blob). The ruler origin can't be
+  moved; rulers are in pixels only.
 - Layer styles: effects are rendered on the CPU and cached, so painting on a large styled
   layer is slower; effects hide while the layer is being moved or transformed and come back
   on commit. Shadow and glow use normal blending (Photoshop defaults to Multiply/Screen).
@@ -206,9 +207,8 @@ Try it: `cargo run -p jd-io --example demo_doc -- demo.jdp base.jpg top.jpg`
 - Groups: inside a group that isn't plain Pass Through (another blend mode, or opacity /
   mask / effects on the group), Move and Free Transform show the result when committed
   rather than while dragging. Copying a group to another document isn't supported yet.
-- Paths: no vector shape layers; Make Work Path always uses a 2 px tolerance (no dialog).
-- Layer masks are always linked (moving a selection inside a mask isn't supported), and there's
-  no red overlay view (Photoshop's \\ key).
+- Paths: no vector shape layers.
+- Layer masks are always linked (moving a selection inside a mask isn't supported).
 - Type: point text only (no text boxes or wrapping), the caret is always at the end (no
   arrow keys or selecting part of the text), one style per layer. Painting on, filtering or
   free-transforming a text layer turns it into plain pixels without asking. Move and Ctrl+T refuse on a locked layer (unlock it first).

@@ -113,6 +113,16 @@ impl Mask {
     /// The mask as opaque greys over the canvas (viewing the mask alone, Alt+click on its
     /// thumbnail). Tiles are cached, so unchanged parts keep their ids from call to call.
     pub fn view(&self) -> TileGrid {
+        self.view_as(false)
+    }
+
+    /// The mask as Photoshop's red overlay (the Backslash key): red where it hides, clear where it
+    /// shows, for drawing at 50% over the image. Cached like [`Mask::view`].
+    pub fn overlay(&self) -> TileGrid {
+        self.view_as(true)
+    }
+
+    fn view_as(&self, red: bool) -> TileGrid {
         let mut out = TileGrid::empty(self.pixels.width(), self.pixels.height());
         let mut cache = VIEW_CACHE.lock().unwrap_or_else(|e| e.into_inner());
         if cache.len() > 2048 {
@@ -121,16 +131,17 @@ impl Mask {
         for ty in 0..out.rows() {
             for tx in 0..out.cols() {
                 let src = self.pixels.tile(tx, ty);
-                let key = (src.map(|t| t.id().raw()), self.default);
+                let key = (src.map(|t| t.id().raw()), self.default, red);
                 let tile = cache
                     .entry(key)
                     .or_insert_with(|| match src {
-                        None => solid(self.default),
+                        None if !red => solid(self.default),
+                        None => Arc::new(Tile::new([255, 0, 0, 255 - self.default].repeat((TILE_SIZE * TILE_SIZE) as usize).into_boxed_slice())),
                         Some(t) => {
                             let mut data = t.data().to_vec();
                             for p in data.chunks_exact_mut(4) {
                                 let v = value(p, self.default);
-                                p.copy_from_slice(&[v, v, v, 255]);
+                                p.copy_from_slice(&if red { [255, 0, 0, 255 - v] } else { [v, v, v, 255] });
                             }
                             Arc::new(Tile::new(data.into_boxed_slice()))
                         }
@@ -164,7 +175,7 @@ fn mask_tile(px: &Tile, m: Option<&Tile>, default: u8) -> Option<Arc<Tile>> {
 }
 
 /// Grey tiles for [`Mask::view`], by (mask tile, default).
-static VIEW_CACHE: LazyLock<Mutex<HashMap<(Option<u64>, u8), Arc<Tile>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static VIEW_CACHE: LazyLock<Mutex<HashMap<(Option<u64>, u8, bool), Arc<Tile>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 type Key = (u64, Option<u64>, u8);
 
@@ -284,5 +295,9 @@ mod tests {
         assert_eq!(v.pixel(290, 5), [255, 255, 255, 255]);
         let again = m.view();
         assert_eq!(v.tile(0, 0).unwrap().id(), again.tile(0, 0).unwrap().id());
+        let red = m.overlay();
+        assert_eq!(red.pixel(5, 5), [255, 0, 0, 255], "hidden: solid red");
+        assert_eq!(red.pixel(6, 5)[3], 0, "shown: clear");
+        assert_eq!(red.pixel(290, 5)[3], 0);
     }
 }

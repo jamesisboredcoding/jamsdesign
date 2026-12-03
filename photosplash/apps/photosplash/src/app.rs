@@ -206,6 +206,10 @@ pub enum DialogKind {
     BlendingOptions,
     /// Asks before downloading the background removal model.
     ModelDownload,
+    /// View > New Guide: orientation and position.
+    NewGuide,
+    /// Select > Make Work Path: the tolerance.
+    MakeWorkPath,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -222,7 +226,7 @@ pub struct Dialog {
     pub a: String,
     /// Height.
     pub b: String,
-    /// Image Size: keep proportions.
+    /// Image Size: keep proportions. New Guide: vertical.
     pub constrain: bool,
     pub aspect: f32,
     /// Canvas Size anchor: column and row, 0..=2.
@@ -568,6 +572,8 @@ pub struct Photo {
     /// The mask shown alone on the canvas (Alt+click on its thumbnail), while that layer is
     /// active.
     pub mask_view: Option<LayerId>,
+    /// The Backslash key: the active layer's mask drawn as a 50% red overlay.
+    pub mask_overlay: bool,
     /// The Home screen is showing (it also shows whenever nothing is open).
     pub home: bool,
     /// Recent files as last read from disk, for the Home screen.
@@ -782,8 +788,9 @@ pub enum Message {
     PathUndoPoint,
     SelectPath(Option<usize>),
     NewPath,
-    /// The selection's outline becomes the Work Path (it replaces an existing one).
-    MakeWorkPath,
+    /// The selection's outline becomes the Work Path (it replaces an existing one), with
+    /// this tolerance (px).
+    MakeWorkPath(f32),
     DeletePath,
     /// Ctrl+Enter: Load Path as Selection.
     PathToSelection,
@@ -869,6 +876,7 @@ pub enum Message {
     PlaceFrames(PathBuf, Result<Vec<PlaceableFrame>, String>),
     /// One frame of `place_picker` chosen (by index).
     PlaceFrame(usize),
+    ToggleMaskOverlay,
     /// Place this file: an image or document, or a Blobr design.
     PlacePath(PathBuf),
     CancelPlaceFrame,
@@ -1139,6 +1147,7 @@ impl Photo {
             home: false,
             recent: Vec::new(),
             mask_view: None,
+            mask_overlay: false,
             field_edit: None,
             last_copy_stamp: None,
             pen_tool: Default::default(),
@@ -1758,6 +1767,11 @@ impl Photo {
                 );
             }
             Message::CancelPlaceFrame => self.place_picker = None,
+            Message::ToggleMaskOverlay => {
+                if self.document().and_then(|d| d.active()).is_some_and(|l| l.mask.is_some()) {
+                    self.mask_overlay = !self.mask_overlay;
+                }
+            }
             Message::PlacedPixels(name, result) => match result {
                 Err(e) => self.error(format!("Couldn't place {name}: {e}")),
                 Ok((w, h, rgba)) => {
@@ -1890,7 +1904,8 @@ impl Photo {
             }
             Message::ShowDialog(kind) => {
                 let Some(doc) = self.document() else { return Task::none() };
-                let needs_selection = matches!(kind, DialogKind::Expand | DialogKind::Contract | DialogKind::Feather | DialogKind::Stroke);
+                let needs_selection =
+                    matches!(kind, DialogKind::Expand | DialogKind::Contract | DialogKind::Feather | DialogKind::Stroke | DialogKind::MakeWorkPath);
                 if needs_selection && doc.selection.is_none() {
                     self.error("Make a selection first");
                     return Task::none();
@@ -1898,6 +1913,8 @@ impl Photo {
                 let (a, b) = match kind {
                     DialogKind::ImageSize | DialogKind::CanvasSize => (doc.width.to_string(), doc.height.to_string()),
                     DialogKind::Feather => ("5".into(), String::new()),
+                    DialogKind::NewGuide => ("0".into(), String::new()),
+                    DialogKind::MakeWorkPath => ("2".into(), String::new()),
                     _ => ("3".into(), String::new()),
                 };
                 let original = (kind == DialogKind::BlendingOptions)
@@ -1913,7 +1930,8 @@ impl Photo {
                 if kind == DialogKind::BlendingOptions && !self.check_layer_editable() {
                     return Task::none();
                 }
-                self.dialog = Some(Dialog { kind, a, b, constrain: true, aspect, anchor: (1, 1), original, fx_tab: 0, pos });
+                let constrain = kind != DialogKind::NewGuide;
+                self.dialog = Some(Dialog { kind, a, b, constrain, aspect, anchor: (1, 1), original, fx_tab: 0, pos });
             }
             Message::DialogA(ref v) | Message::DialogB(ref v) => {
                 let first = matches!(message, Message::DialogA(_));
@@ -2566,11 +2584,11 @@ impl Photo {
                     d.doc.active_path = i.filter(|&i| i < d.doc.paths.len());
                 }
             }
-            Message::MakeWorkPath => {
+            Message::MakeWorkPath(tolerance) => {
                 self.pen_tool = Default::default();
                 self.edit("Make Work Path", None, |doc| {
                     let Some(sel) = doc.selection.take() else { return false };
-                    let path = jd_raster::path::from_selection(&sel, "Work Path", 2.0);
+                    let path = jd_raster::path::from_selection(&sel, "Work Path", tolerance);
                     if path.is_empty() {
                         doc.selection = Some(sel);
                         return false;
@@ -3586,6 +3604,23 @@ impl Photo {
         let a = Dialog::number(&d.a);
         let b = Dialog::number(&d.b);
         match d.kind {
+            DialogKind::NewGuide => {
+                let Some(pos) = d.a.trim().parse::<u32>().ok().filter(|v| *v <= 30_000) else {
+                    self.error("Enter a position from 0 to 30000 pixels");
+                    self.dialog = Some(d);
+                    return Task::none();
+                };
+                let guide = jd_raster::Guide { vertical: d.constrain, pos: pos as f32 };
+                return self.update(Message::SetGuide { index: None, guide: Some(guide) });
+            }
+            DialogKind::MakeWorkPath => {
+                let Some(v) = a.filter(|v| *v <= 10) else {
+                    self.error("Enter a tolerance from 1 to 10 pixels");
+                    self.dialog = Some(d);
+                    return Task::none();
+                };
+                return self.update(Message::MakeWorkPath(v as f32));
+            }
             DialogKind::ImageSize | DialogKind::CanvasSize => {
                 let (Some(w), Some(h)) = (a, b) else {
                     self.error("Width and height must be between 1 and 30000 pixels");
@@ -4746,6 +4781,7 @@ impl Photo {
                 _ => None,
             },
             Key::Character(c) if modifiers.is_empty() || modifiers == keyboard::Modifiers::SHIFT => match c {
+                "\\" => Some(Message::ToggleMaskOverlay),
                 "x" => Some(Message::SwapColors),
                 "d" => Some(Message::ResetColors),
                 "[" => Some(Message::BrushSize(self.brush.size * 0.9)),
@@ -5600,11 +5636,34 @@ mod tests {
 
         // Make Work Path: the selection becomes the Work Path (and the selection goes).
         let _ = app.update(rect(20.0, 20.0, 60.0, 40.0));
-        let _ = app.update(Message::MakeWorkPath);
+        let _ = app.update(Message::MakeWorkPath(2.0));
         let doc = app.document().unwrap();
         assert!(doc.selection.is_none());
         assert_eq!(doc.paths[0].name, "Work Path");
         assert_eq!(doc.paths[0].subpaths[0].anchors.len(), 4, "replaces the old Work Path");
+        // The menu asks for the tolerance first (and only with a selection).
+        let _ = app.update(Message::ShowDialog(DialogKind::MakeWorkPath));
+        assert!(app.dialog.is_none());
+        let _ = app.update(rect(20.0, 20.0, 60.0, 40.0));
+        let _ = app.update(Message::ShowDialog(DialogKind::MakeWorkPath));
+        let _ = app.update(Message::DialogA("11".into()));
+        let _ = app.update(Message::DialogOk);
+        assert!(app.dialog.is_some(), "out of range keeps the dialog open");
+        let _ = app.update(Message::DialogA("4".into()));
+        let _ = app.update(Message::DialogOk);
+        assert!(app.dialog.is_none() && app.document().unwrap().selection.is_none());
+    }
+
+    #[test]
+    fn new_guide_dialog_places_a_guide() {
+        let mut app = app_with_doc(200, 100);
+        let _ = app.update(Message::ShowDialog(DialogKind::NewGuide));
+        let _ = app.update(Message::DialogConstrain);
+        let _ = app.update(Message::DialogA("120".into()));
+        let _ = app.update(Message::DialogOk);
+        assert_eq!(app.document().unwrap().guides, vec![jd_raster::Guide { vertical: true, pos: 120.0 }]);
+        let _ = app.update(Message::Undo);
+        assert!(app.document().unwrap().guides.is_empty(), "one undo step");
     }
 
     #[test]
@@ -5637,6 +5696,13 @@ mod tests {
         app.modifiers = keyboard::Modifiers::empty();
         let _ = app.update(Message::TargetMask(false));
         assert_eq!(app.mask_view, None, "back to the layer leaves the mask view");
+        // Backslash: the red overlay, only for a layer with a mask.
+        let _ = app.update(Message::ToggleMaskOverlay);
+        assert!(app.mask_overlay);
+        let _ = app.update(Message::ToggleMaskOverlay);
+        let _ = app.update(Message::LayerPress(below));
+        let _ = app.update(Message::ToggleMaskOverlay);
+        assert!(!app.mask_overlay, "no mask: nothing to show");
     }
 
     #[test]
