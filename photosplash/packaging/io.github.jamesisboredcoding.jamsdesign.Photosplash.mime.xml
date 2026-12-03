@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-jamsdesign-photo">
+    <comment>Photosplash image</comment>
+    <sub-class-of type="application/zip"/>
+    <generic-icon name="image-x-generic"/>
+    <glob pattern="*.jdp"/>
+    <!-- A zip whose first entry is an uncompressed "mimetype" file, like OpenDocument. -->
+    <magic priority="70">
+      <match type="string" offset="30" value="mimetypeapplication/x-jamsdesign-photo"/>
+    </magic>
+  </mime-type>
+</mime-info>

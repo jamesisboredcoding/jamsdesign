@@ -156,7 +156,8 @@ left-click in, right-click out.
       and it becomes a new layer, drawn at full size or shrunk to fit the image
 - [x] 6p: \\ shows the layer mask as a red overlay; View > New Guide; Make Work Path asks
       for the tolerance
-- [ ] 6: Flatpak, PSD saving
+- [x] 6q: Flatpak (`packaging/README.md`), app id `io.github.jamesisboredcoding.jamsdesign.Photosplash`
+- [ ] PSD saving (when someone needs it)
 
 ## App icon
 

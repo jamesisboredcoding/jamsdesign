@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.jamesisboredcoding.jamsdesign.Photosplash</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Photosplash</name>
+  <summary>Edit photos with layers, masks and adjustments</summary>
+  <developer id="io.github.jamesisboredcoding">
+    <name>jamsdesign</name>
+  </developer>
+  <description>
+    <p>
+      Photosplash is the jamsdesign suite's photo editor. Its layout, shortcuts and behaviour
+      follow Photoshop, so you can work the way you already know.
+    </p>
+    <ul>
+      <li>Layers, groups, 24 blend modes, layer masks, layer styles and adjustment layers</li>
+      <li>Brushes with pen pressure, clone stamp, healing and spot healing</li>
+      <li>Selections, the pen tool and paths, Free Transform and crop</li>
+      <li>On-device background removal (the model downloads once, when you ask)</li>
+      <li>GPU-accelerated canvas; opens Photoshop files (.psd) and places Blobr designs</li>
+    </ul>
+    <p>Images are saved as .jdp files on your own disk and export to PNG, JPEG, WebP and more.</p>
+  </description>
+  <url type="homepage">https://jamesisboredcoding.github.io/jamsdesign</url>
+  <url type="bugtracker">https://github.com/jamesisboredcoding/jamsdesign/issues</url>
+  <url type="vcs-browser">https://github.com/jamesisboredcoding/jamsdesign</url>
+  <launchable type="desktop-id">io.github.jamesisboredcoding.jamsdesign.Photosplash.desktop</launchable>
+  <provides>
+    <binary>photosplash</binary>
+    <mediatype>application/x-jamsdesign-photo</mediatype>
+  </provides>
+  <categories>
+    <category>Graphics</category>
+    <category>RasterGraphics</category>
+    <category>Photography</category>
+  </categories>
+  <requires>
+    <display_length compare="ge">1000</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>tablet</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-03"/>
+  </releases>
+</component>

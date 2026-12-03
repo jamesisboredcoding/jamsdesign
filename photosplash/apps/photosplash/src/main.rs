@@ -32,7 +32,7 @@ fn main() -> iced::Result {
             // We draw our own title bar and window controls.
             decorations: false,
             icon: window_icon(),
-            // Matches packaging/dev.jamsdesign.Photosplash.desktop, which is where Wayland
+            // Matches packaging/io.github.jamesisboredcoding.jamsdesign.Photosplash.desktop, which is where Wayland
             // compositors (KWin) take the taskbar and task-switcher icon from.
             platform_specific: iced::window::settings::PlatformSpecific {
                 application_id: APP_ID.to_owned(),
@@ -47,7 +47,7 @@ fn main() -> iced::Result {
 }
 
 /// Wayland app id; also the name of the .desktop file and the installed icon.
-pub const APP_ID: &str = "dev.jamsdesign.Photosplash";
+pub const APP_ID: &str = "io.github.jamesisboredcoding.jamsdesign.Photosplash";
 
 /// The Photosplash logo (the suite's shared artwork in the repo root `img/`).
 pub const LOGO_SVG: &[u8] = include_bytes!("../../../../img/photosplash.svg");

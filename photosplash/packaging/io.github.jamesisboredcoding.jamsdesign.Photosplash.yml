@@ -1,0 +1,61 @@
+# Flatpak manifest for Photosplash. Build and install it for your user, from the repository root:
+#
+#   flatpak run org.flatpak.Builder --user --install --force-clean \
+#       build-dir photosplash/packaging/io.github.jamesisboredcoding.jamsdesign.Photosplash.yml
+#
+# See README.md next to this file.
+id: io.github.jamesisboredcoding.jamsdesign.Photosplash
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: photosplash
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  # Recent files are remembered and reopened by path, not just the ones picked in a dialog.
+  - --filesystem=home
+  # Fonts installed for your user, for text layers.
+  - --filesystem=xdg-data/fonts:ro
+  # Only to download the background removal model, after you agree to it.
+  - --share=network
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/photosplash/cargo
+    CARGO_NET_OFFLINE: 'true'
+    # ONNX Runtime (background removal) is linked from the prebuilt below, not downloaded.
+    ORT_LIB_LOCATION: /run/build/photosplash/onnxruntime
+modules:
+  - name: photosplash
+    buildsystem: simple
+    build-commands:
+      # The prebuilt is a raw LZMA2 tar (what ort-sys itself would fetch and unpack).
+      - python3 -I -c 'import io, lzma, tarfile; d = lzma.LZMADecompressor(lzma.FORMAT_RAW, filters=[{"id":lzma.FILTER_LZMA2, "dict_size":1<<26}]).decompress(open("onnxruntime.tar.lzma2","rb").read()); tarfile.open(fileobj=io.BytesIO(d)).extractall("onnxruntime", filter="data")'
+      - cargo --offline build --release --locked -p photosplash
+      - install -Dm755 target/release/photosplash /app/bin/photosplash
+      - install -Dm644 photosplash/packaging/io.github.jamesisboredcoding.jamsdesign.Photosplash.desktop /app/share/applications/io.github.jamesisboredcoding.jamsdesign.Photosplash.desktop
+      - install -Dm644 photosplash/packaging/io.github.jamesisboredcoding.jamsdesign.Photosplash.metainfo.xml /app/share/metainfo/io.github.jamesisboredcoding.jamsdesign.Photosplash.metainfo.xml
+      - install -Dm644 photosplash/packaging/io.github.jamesisboredcoding.jamsdesign.Photosplash.mime.xml /app/share/mime/packages/io.github.jamesisboredcoding.jamsdesign.Photosplash.xml
+      - install -Dm644 img/photosplash.svg /app/share/icons/hicolor/scalable/apps/io.github.jamesisboredcoding.jamsdesign.Photosplash.svg
+    sources:
+      # The working tree (for a release, a git source pinned to a tag goes here instead).
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - .git
+          - build-dir
+          - .flatpak-builder
+      # The whole workspace's crates (shared with Blobr; regenerate with
+      # blobr/packaging/cargo-sources.py when Cargo.lock changes).
+      - ../../blobr/packaging/cargo-sources.json
+      # ort-sys 2.0.0-rc.15's prebuilt for x86_64 Linux (its build/download/dist.tsv); bump
+      # together with the ort version in crates/jd-ai.
+      - type: file
+        url: https://cdn.pyke.io/0/pyke:ort-rs/ms@1.31.0/x86_64-unknown-linux-gnu.tar.lzma2
+        sha256: 02aac0d3b4927026292088986d7a377c657c88761b1c068be217a67b35447678
+        dest-filename: onnxruntime.tar.lzma2
