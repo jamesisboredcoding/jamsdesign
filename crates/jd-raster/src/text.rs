@@ -85,13 +85,23 @@ pub fn signature(grid: &TileGrid) -> u64 {
     h
 }
 
-/// The laid-out text: line boxes and where the caret goes at the end.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+/// The laid-out text: line boxes, the caret and the selected part.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Layout {
     /// Bounds of the text block: x0, y0, x1, y1 (document px).
     pub bounds: [f32; 4],
-    /// Caret after the last character: x, top, height.
+    /// The caret: x, top, height (after the last character, unless placed with
+    /// [`TextLayer::layout_at`]).
     pub caret: (f32, f32, f32),
+    /// Highlight boxes of the selected text, one per line: x0, y0, x1, y1.
+    pub selection: Vec<[f32; 4]>,
+}
+
+/// One line of text as laid out: where it starts in the text, its top, and the x of every
+/// place the caret can stop (byte index in the whole text, x), left to right.
+struct LineStops {
+    top: f32,
+    stops: Vec<(usize, f32)>,
 }
 
 impl TextLayer {
@@ -135,6 +145,83 @@ impl TextLayer {
         }
     }
 
+    /// Caret stops for every line (see [`LineStops`]).
+    fn line_stops(&self) -> Vec<LineStops> {
+        let Ok(mut engine) = ENGINE.lock() else { return Vec::new() };
+        let buffer = self.shape(&mut engine);
+        let line_h = self.size.clamp(1.0, 2000.0) * 1.2;
+        let width = buffer.layout_runs().map(|r| r.line_w).fold(0.0, f32::max);
+        let ox = self.offset_x(width);
+        let mut starts = vec![0];
+        starts.extend(self.text.match_indices('\n').map(|(i, _)| i + 1));
+        let mut lines: Vec<LineStops> = starts
+            .iter()
+            .enumerate()
+            .map(|(i, &start)| {
+                let left = match self.align {
+                    Align::Left => 0.0,
+                    Align::Center => width / 2.0,
+                    Align::Right => width,
+                };
+                LineStops { top: self.y + i as f32 * line_h, stops: vec![(start, ox + left)] }
+            })
+            .collect();
+        for run in buffer.layout_runs() {
+            let Some(line) = lines.get_mut(run.line_i) else { continue };
+            let start = starts[run.line_i];
+            let left = ox + match self.align {
+                Align::Left => 0.0,
+                Align::Center => (width - run.line_w) / 2.0,
+                Align::Right => width - run.line_w,
+            };
+            line.top = self.y + run.line_top;
+            line.stops = vec![(start, left + run.glyphs.first().map_or(0.0, |g| g.x))];
+            for g in run.glyphs {
+                line.stops.push((start + g.end, left + g.x + g.w));
+            }
+            line.stops.sort_by(|a, b| a.1.total_cmp(&b.1));
+            line.stops.dedup_by_key(|s| s.0);
+        }
+        lines
+    }
+
+    /// The layout with the caret at byte `cursor` and, with `anchor`, the text between the two
+    /// selected (both are clamped to character boundaries).
+    pub fn layout_at(&self, cursor: usize, anchor: Option<usize>) -> Layout {
+        let mut layout = self.layout();
+        let lines = self.line_stops();
+        let line_h = self.size.clamp(1.0, 2000.0) * 1.2;
+        let x_of = |line: &LineStops, i: usize| {
+            line.stops.iter().min_by_key(|s| s.0.abs_diff(i)).map_or(0.0, |s| s.1)
+        };
+        // The line holding byte `i`: the last one starting at or before it.
+        let line_of = |i: usize| lines.iter().rposition(|l| l.stops.iter().map(|s| s.0).min().unwrap_or(0) <= i).unwrap_or(0);
+        if let Some(l) = lines.get(line_of(cursor)) {
+            layout.caret = (x_of(l, cursor), l.top, line_h);
+        }
+        if let Some(a) = anchor.filter(|&a| a != cursor) {
+            let (lo, hi) = (a.min(cursor), a.max(cursor));
+            for (n, l) in lines.iter().enumerate().take(line_of(hi) + 1).skip(line_of(lo)) {
+                let first = l.stops.iter().map(|s| s.0).min().unwrap_or(0);
+                let last = l.stops.iter().map(|s| s.0).max().unwrap_or(0);
+                let x0 = x_of(l, lo.max(first));
+                // A line break inside the selection shows as a little extra width.
+                let x1 = x_of(l, hi.min(last)) + if hi > last && n < lines.len() - 1 { line_h * 0.25 } else { 0.0 };
+                if x1 > x0 {
+                    layout.selection.push([x0.min(x1), l.top, x0.max(x1), l.top + line_h]);
+                }
+            }
+        }
+        layout
+    }
+
+    /// The byte index of the caret stop nearest (x, y), for clicking in the text.
+    pub fn index_at(&self, x: f32, y: f32) -> usize {
+        let lines = self.line_stops();
+        let Some(line) = lines.iter().rev().find(|l| y >= l.top).or(lines.first()) else { return 0 };
+        line.stops.iter().min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs())).map_or(0, |s| s.0)
+    }
+
     pub fn layout(&self) -> Layout {
         let Ok(mut engine) = ENGINE.lock() else { return Layout::default() };
         let buffer = self.shape(&mut engine);
@@ -164,7 +251,7 @@ impl TextLayer {
             caret = (ox + x, self.y + height, line_h);
             height += line_h;
         }
-        Layout { bounds: [ox, self.y, ox + width.max(1.0), self.y + height.max(line_h)], caret }
+        Layout { bounds: [ox, self.y, ox + width.max(1.0), self.y + height.max(line_h)], caret, selection: Vec::new() }
     }
 
     /// The text drawn into a new `w` x `h` grid (anything past the canvas is kept off it).
@@ -201,6 +288,25 @@ impl TextLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn caret_selection_and_clicks_follow_the_text() {
+        let mut t = TextLayer::new(10.0, 20.0, String::new(), 20.0, [0, 0, 0]);
+        t.text = "abc\nde".into();
+        let start = t.layout_at(0, None).caret;
+        let mid = t.layout_at(2, None).caret;
+        let end = t.layout_at(3, None).caret;
+        assert!((start.0 - 10.0).abs() < 0.5 && start.0 < mid.0 && mid.0 < end.0, "{start:?} {mid:?} {end:?}");
+        let second = t.layout_at(5, None).caret;
+        assert!(second.1 > start.1, "byte 5 (\"d|e\") is on the second line");
+        assert_eq!(t.layout_at(7, None).caret, t.layout().caret, "the end matches the plain layout");
+        // Clicking near a caret stop lands on it.
+        assert_eq!(t.index_at(mid.0 + 0.4, start.1 + 2.0), 2);
+        assert_eq!(t.index_at(second.0, second.1 + 2.0), 5);
+        // Selecting across the line break: a box on each line.
+        assert_eq!(t.layout_at(5, Some(1)).selection.len(), 2);
+        assert!(t.layout_at(2, Some(2)).selection.is_empty());
+    }
 
     #[test]
     fn renders_text_where_it_is_placed_and_tracks_edits() {

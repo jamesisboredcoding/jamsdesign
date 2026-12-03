@@ -327,6 +327,10 @@ pub struct Typing {
     /// A new text layer (removed again if it ends up empty).
     pub created: bool,
     pub layout: jd_raster::text::Layout,
+    /// The caret, as a byte index into the text.
+    pub cursor: usize,
+    /// The other end of the selected text, if some is selected.
+    pub anchor: Option<usize>,
 }
 
 /// A drag of a piece of the interface (not the image): the pointer is followed by a
@@ -1092,6 +1096,17 @@ fn ants_ticks() -> impl iced::futures::Stream<Item = Message> {
     })
 }
 
+/// The character boundary before byte `i` of `s` (or 0).
+fn prev_char(s: &str, i: usize) -> usize {
+    s[..i.min(s.len())].char_indices().next_back().map_or(0, |(j, _)| j)
+}
+
+/// The character boundary after byte `i` of `s` (or its length).
+fn next_char(s: &str, i: usize) -> usize {
+    let i = i.min(s.len());
+    s[i..].chars().next().map_or(i, |c| i + c.len_utf8())
+}
+
 /// Blobr's file extension.
 const BLOBR_EXTENSION: &str = "jdb";
 
@@ -1516,7 +1531,11 @@ impl Photo {
             }
             Message::TypePasted(text) => {
                 if let Some(s) = text.map(|s| s.replace("\r\n", "\n")).filter(|s| !s.is_empty()) {
-                    self.retype("Paste", move |t| t.text.push_str(&s));
+                    if self.typing.is_some() {
+                        self.type_insert(&s);
+                    } else {
+                        self.retype("Paste", move |t| t.text.push_str(&s));
+                    }
                 }
             }
             Message::LayerVia { cut } => {
@@ -4191,6 +4210,10 @@ impl Photo {
         if let Some(t) = &self.typing {
             let [x0, y0, x1, y1] = t.layout.bounds;
             if at.x >= x0 - 4.0 && at.x <= x1 + 4.0 && at.y >= y0 - 4.0 && at.y <= y1 + 4.0 {
+                // Places the caret there (Shift+click selects up to it).
+                if let Some(i) = self.typing_text().map(|x| x.index_at(at.x, at.y)) {
+                    self.type_move(i, self.modifiers.shift());
+                }
                 return;
             }
             self.commit_typing();
@@ -4228,7 +4251,54 @@ impl Photo {
                 (id, true, layout)
             }
         };
-        self.typing = Some(Typing { doc: doc_id, layer, before, created, layout });
+        let cursor = self.docs[i].doc.layer(layer).and_then(|l| l.text.as_ref()).map_or(0, |t| t.text.len());
+        self.typing = Some(Typing { doc: doc_id, layer, before, created, layout, cursor, anchor: None });
+        self.type_relayout();
+    }
+
+    /// The text being typed.
+    fn typing_text(&self) -> Option<&jd_raster::text::TextLayer> {
+        let t = self.typing.as_ref()?;
+        self.docs.get(self.doc_index(t.doc)?)?.doc.layer(t.layer)?.text.as_ref()
+    }
+
+    /// Lays the text being typed out again, with its caret and selection.
+    fn type_relayout(&mut self) {
+        let Some(text) = self.typing_text() else { return };
+        let Some(t) = self.typing.as_ref() else { return };
+        let len = text.text.len();
+        let layout = text.layout_at(t.cursor.min(len), t.anchor.map(|a| a.min(len)));
+        if let Some(t) = self.typing.as_mut() {
+            t.layout = layout;
+        }
+    }
+
+    /// The selected byte range of the text being typed (empty at the caret).
+    fn type_range(&self) -> std::ops::Range<usize> {
+        let Some(t) = &self.typing else { return 0..0 };
+        let c = t.cursor;
+        let a = t.anchor.unwrap_or(c);
+        a.min(c)..a.max(c)
+    }
+
+    /// Replaces the selection (or inserts at the caret) with `s`.
+    fn type_insert(&mut self, s: &str) {
+        let range = self.type_range();
+        let at = range.start + s.len();
+        let s = s.to_owned();
+        self.retype("", move |t| t.text.replace_range(range, &s));
+        self.type_move(at, false);
+    }
+
+    /// Moves the caret to `to`; `extend` keeps (or starts) a selection from where it was.
+    fn type_move(&mut self, to: usize, extend: bool) {
+        let len = self.typing_text().map_or(0, |t| t.text.len());
+        if let Some(t) = self.typing.as_mut() {
+            let anchor = t.anchor.unwrap_or(t.cursor);
+            t.anchor = (extend && anchor != to.min(len)).then_some(anchor);
+            t.cursor = to.min(len);
+        }
+        self.type_relayout();
     }
 
     /// Changes the text being typed (or, with the Type tool, the selected text layer as an
@@ -4241,7 +4311,10 @@ impl Photo {
             let Some(mut text) = l.text.take() else { return };
             change(&mut text);
             text.render_into(&mut l.pixels);
-            let layout = text.layout();
+            let layout = match &self.typing {
+                Some(t) => text.layout_at(t.cursor.min(text.text.len()), t.anchor.map(|a| a.min(text.text.len()))),
+                None => text.layout(),
+            };
             if self.typing.as_ref().is_some_and(|t| t.created) {
                 // New text layers are named after what they say.
                 let first = text.text.lines().next().unwrap_or("").trim();
@@ -4299,10 +4372,66 @@ impl Photo {
             // Photoshop: Esc cancels, Ctrl+Enter (or keypad Enter) commits.
             Key::Named(Named::Escape) => self.cancel_typing(),
             Key::Named(Named::Enter) if modifiers.command() => self.commit_typing(),
-            Key::Named(Named::Enter) => self.retype("", |t| t.text.push('\n')),
-            Key::Named(Named::Backspace) => self.retype("", |t| {
-                t.text.pop();
-            }),
+            Key::Named(Named::Enter) => self.type_insert("\n"),
+            Key::Named(key @ (Named::Backspace | Named::Delete)) => {
+                let range = self.type_range();
+                if range.is_empty() {
+                    // Nothing selected: the character before (or after) the caret.
+                    let text = self.typing_text().map(|t| t.text.clone()).unwrap_or_default();
+                    let c = range.start;
+                    let other = if key == Named::Backspace { prev_char(&text, c) } else { next_char(&text, c) };
+                    if other != c {
+                        self.type_move(other, false);
+                        self.type_move(c, true);
+                    }
+                }
+                if !self.type_range().is_empty() {
+                    self.type_insert("");
+                }
+            }
+            Key::Named(key @ (Named::ArrowLeft | Named::ArrowRight | Named::Home | Named::End | Named::ArrowUp | Named::ArrowDown)) => {
+                let Some(t) = &self.typing else { return Task::none() };
+                let (cursor, layout) = (t.cursor, t.layout.clone());
+                let range = self.type_range();
+                let text = self.typing_text().map(|t| t.text.clone()).unwrap_or_default();
+                let shift = modifiers.shift();
+                let to = match key {
+                    // Without Shift, an arrow first collapses the selection to that side.
+                    Named::ArrowLeft if !shift && !range.is_empty() => range.start,
+                    Named::ArrowRight if !shift && !range.is_empty() => range.end,
+                    Named::ArrowLeft => prev_char(&text, cursor),
+                    Named::ArrowRight => next_char(&text, cursor),
+                    Named::Home => text[..cursor].rfind('\n').map_or(0, |i| i + 1),
+                    Named::End => text[cursor..].find('\n').map_or(text.len(), |i| cursor + i),
+                    _ => {
+                        let (x, top, h) = layout.caret;
+                        let y = if key == Named::ArrowUp { top - h / 2.0 } else { top + h * 1.5 };
+                        let [_, y0, _, y1] = layout.bounds;
+                        if y < y0 {
+                            0
+                        } else if y > y1 {
+                            text.len()
+                        } else {
+                            self.typing_text().map_or(cursor, |t| t.index_at(x, y))
+                        }
+                    }
+                };
+                self.type_move(to, shift);
+            }
+            Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("a") => {
+                let len = self.typing_text().map_or(0, |t| t.text.len());
+                self.type_move(0, false);
+                self.type_move(len, true);
+            }
+            Key::Character(c) if modifiers.command() && (c.eq_ignore_ascii_case("c") || c.eq_ignore_ascii_case("x")) => {
+                let range = self.type_range();
+                if let Some(s) = self.typing_text().and_then(|t| t.text.get(range.clone())).filter(|s| !s.is_empty()) {
+                    crate::clipboard::put_text(s.to_owned());
+                    if c.eq_ignore_ascii_case("x") {
+                        self.type_insert("");
+                    }
+                }
+            }
             Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("v") => {
                 return Task::perform(
                     async {
@@ -4317,7 +4446,7 @@ impl Photo {
             _ if modifiers.command() => {}
             _ => {
                 if let Some(s) = text.as_ref().map(|s| s.to_string()).filter(|s| s.chars().all(|c| !c.is_control())) {
-                    self.retype("", move |t| t.text.push_str(&s));
+                    self.type_insert(&s);
                 }
             }
         }
@@ -6298,6 +6427,52 @@ mod tests {
         let _ = app.update(Message::ClearLayerStyle);
         assert!(app.document().unwrap().active().unwrap().style.is_empty());
         assert_eq!(jd_raster::composite::pixel_srgb8(app.document().unwrap(), 18, 30), [255, 255, 255, 255]);
+    }
+
+    fn press_named(app: &mut Photo, k: Named, modifiers: keyboard::Modifiers) {
+        let _ = app.update(Message::Key(keyboard::Event::KeyPressed {
+            key: Key::Named(k),
+            modified_key: Key::Named(k),
+            physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            modifiers,
+            text: None,
+            repeat: false,
+        }));
+    }
+
+    #[test]
+    fn typing_edits_at_the_caret_and_selects() {
+        let (mut app, _) = Photo::new();
+        white(&mut app, 200, 100);
+        let _ = app.update(Message::SelectTool(Tool::Type));
+        let _ = app.update(Message::TypeClick(Point::new(20.0, 60.0)));
+        let text = |app: &Photo| app.typing_text().unwrap().text.clone();
+        type_text(&mut app, "helo");
+        press_named(&mut app, Named::ArrowLeft, keyboard::Modifiers::empty());
+        type_text(&mut app, "l");
+        assert_eq!(text(&app), "hello");
+        press_named(&mut app, Named::Home, keyboard::Modifiers::empty());
+        press_named(&mut app, Named::Delete, keyboard::Modifiers::empty());
+        type_text(&mut app, "H");
+        assert_eq!(text(&app), "Hello");
+        // Shift+End selects to the end; typing replaces the selection.
+        press_named(&mut app, Named::ArrowRight, keyboard::Modifiers::empty());
+        press_named(&mut app, Named::End, keyboard::Modifiers::SHIFT);
+        assert_eq!(app.type_range(), 2..5);
+        assert!(!app.typing.as_ref().unwrap().layout.selection.is_empty(), "the selection is drawn");
+        type_text(&mut app, "y");
+        assert_eq!(text(&app), "Hey");
+        press_named(&mut app, Named::Backspace, keyboard::Modifiers::empty());
+        assert_eq!(text(&app), "He");
+        // Clicking in the text moves the caret there.
+        let start = app.typing.as_ref().unwrap().layout.bounds;
+        let _ = app.update(Message::TypeClick(Point::new(start[0] + 0.5, start[1] + 2.0)));
+        assert_eq!(app.typing.as_ref().unwrap().cursor, 0);
+        let _ = app.update(Message::TypePasted(Some("é ".into())));
+        assert_eq!(text(&app), "é He");
+        press_named(&mut app, Named::ArrowRight, keyboard::Modifiers::SHIFT);
+        assert_eq!(app.type_range(), 3..4, "moves by whole characters");
     }
 
     fn type_text(app: &mut Photo, s: &str) {

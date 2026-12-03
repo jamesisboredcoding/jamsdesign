@@ -192,7 +192,7 @@ pub fn view(app: &Photo) -> Element<'_, Message> {
             || app.prefs_dialog.is_some()
             || app.palette.is_some(),
         crop_box: app.crop_box,
-        typing: app.typing.as_ref().map(|t| t.layout),
+        typing: app.typing.as_ref().map(|t| &t.layout),
         path: doc.active_path.and_then(|i| doc.paths.get(i)),
         pen_open: app.pen_tool.open,
         rulers: app.extras.rulers,
@@ -350,7 +350,7 @@ struct Overlay<'a> {
     crop_box: Option<[f32; 4]>,
     clone_source: Option<Point>,
     /// Text being typed: its box and caret.
-    typing: Option<jd_raster::text::Layout>,
+    typing: Option<&'a jd_raster::text::Layout>,
     /// The path shown (the Paths panel's active one), and the piece the Pen is drawing.
     path: Option<&'a jd_raster::path::VectorPath>,
     pen_open: Option<usize>,
@@ -937,6 +937,10 @@ impl canvas::Program<Message> for Overlay<'_> {
                 &Path::rectangle(p - Vector::new(3.0, 3.0), iced::Size::new(q.x - p.x + 6.0, q.y - p.y + 6.0)),
                 Stroke::default().with_width(1.0).with_color(Color::from_rgba(0.5, 0.5, 0.5, 0.8)),
             );
+            for &[sx0, sy0, sx1, sy1] in &t.selection {
+                let (p, q) = (self.to_screen(Point::new(sx0, sy0)), self.to_screen(Point::new(sx1, sy1)));
+                frame.fill_rectangle(p, iced::Size::new(q.x - p.x, q.y - p.y), Color::from_rgba(0.25, 0.5, 1.0, 0.35));
+            }
             let (cx, cy, ch) = t.caret;
             let (a, b) = (self.to_screen(Point::new(cx, cy)), self.to_screen(Point::new(cx, cy + ch)));
             frame.stroke(&Path::line(a, b), Stroke::default().with_width(3.0).with_color(Color::WHITE));

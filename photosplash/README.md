@@ -161,6 +161,8 @@ left-click in, right-click out.
 - [x] 6r: Inner Shadow and Inner Glow layer effects (saved in .jdp)
 - [x] 6s: Levels and Curves per channel (RGB, Red, Green, Blue), like Photoshop's Channel menu
 - [x] 6t: marching ants march; the model download shows its progress
+- [x] 6u: editing text at a caret: click to place it, arrows / Home / End (Shift selects),
+      Delete, Ctrl+A / C / X / V
 - [ ] PSD saving (when someone needs it)
 
 ## App icon
@@ -215,8 +217,9 @@ Try it: `cargo run -p jd-io --example demo_doc -- demo.jdp base.jpg top.jpg`
   rather than while dragging. Copying a group to another document isn't supported yet.
 - Paths: no vector shape layers.
 - Layer masks are always linked (moving a selection inside a mask isn't supported).
-- Type: point text only (no text boxes or wrapping), the caret is always at the end (no
-  arrow keys or selecting part of the text), one style per layer. Painting on, filtering or
+- Type: point text only (no text boxes or wrapping), one style per layer (selecting part of
+  the text is for editing it, not for styling it). No mouse-drag selection: Shift+click or
+  Shift+arrows select. Painting on, filtering or
   free-transforming a text layer turns it into plain pixels without asking. Move and Ctrl+T refuse on a locked layer (unlock it first).
 - Layer groups and layer names don't travel through the system clipboard (only pixels).
 - While the Home screen is showing, the panels still show (and edit) the document behind it;

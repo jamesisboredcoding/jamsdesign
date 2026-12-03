@@ -63,6 +63,25 @@ pub fn put_image(width: u32, height: u32, rgba: Vec<u8>) {
     });
 }
 
+/// Puts text on the system clipboard (served by a thread, like [`put_image`]).
+pub fn put_text(text: String) {
+    if cfg!(test) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let Ok(mut c) = arboard::Clipboard::new() else { return };
+        #[cfg(target_os = "linux")]
+        {
+            use arboard::SetExtLinux;
+            let _ = c.set().wait().text(text);
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = c.set_text(text);
+        }
+    });
+}
+
 /// Reads the system clipboard: an image if there is one, else image files, else text.
 pub fn read() -> Option<Pasted> {
     if cfg!(test) {
