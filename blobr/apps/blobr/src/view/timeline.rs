@@ -9,7 +9,7 @@ use jd_ui::{Icon, icon, style, tokens::*};
 use jd_vector::anim::{AnimProp, Ease};
 
 use crate::app::{Blobr, Message};
-use crate::timeline::{Anim, HEIGHT, LABEL_WIDTH};
+use crate::timeline::{Anim, HEIGHT, LABEL_WIDTH, LANE_PAD};
 
 const ROW: f32 = 22.0;
 const RULER: f32 = 18.0;
@@ -39,7 +39,7 @@ fn lane<'a>(content: Element<'a, Message>, height: f32) -> Element<'a, Message> 
 pub fn view(app: &Blobr) -> Element<'_, Message> {
     let a = &app.anim;
     let (span, width) = (app.lane_span(), app.lane_width());
-    let x_of = |t: f64| (t / span) as f32 * width;
+    let x_of = |t: f64| LANE_PAD + (t / span) as f32 * width;
 
     let playing = a.playing.is_some();
     let header = row![

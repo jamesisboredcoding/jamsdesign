@@ -11,9 +11,11 @@ use jd_vector::{NodeId, Op, Patch, Ref};
 use crate::app::{Blobr, Message};
 
 /// The timeline panel's height.
-pub const HEIGHT: f32 = 236.0;
+pub const HEIGHT: f32 = 262.0;
 /// The property names' column, left of the lanes.
 pub const LABEL_WIDTH: f32 = 168.0;
+/// Room at each end of the lanes, so keys at the start and end are easy to grab.
+pub const LANE_PAD: f32 = 14.0;
 /// Snapping for keys and the playhead: one frame of a 25 fps GIF.
 const STEP: f64 = 1.0 / jd_vector_render::GIF_FPS;
 
@@ -85,12 +87,12 @@ impl Blobr {
     }
 
     pub fn lane_width(&self) -> f32 {
-        (self.viewport.width - LABEL_WIDTH - 24.0).max(40.0)
+        (self.viewport.width - LABEL_WIDTH - 2.0 * LANE_PAD - 12.0).max(40.0)
     }
 
     /// The time at x in the lanes, snapped to a frame.
     pub fn time_at(&self, x: f32) -> f64 {
-        let t = (x / self.lane_width()) as f64 * self.lane_span();
+        let t = ((x - LANE_PAD) / self.lane_width()) as f64 * self.lane_span();
         ((t / STEP).round() * STEP).clamp(0.0, self.lane_span())
     }
 
