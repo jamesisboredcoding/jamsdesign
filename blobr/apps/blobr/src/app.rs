@@ -186,6 +186,10 @@ pub struct Presentation {
     pub scroll: HashMap<NodeId, Vec2>,
     /// Smart animate in progress: in-between pictures, when it started, how long it takes.
     pub smart: Option<(Vec<Shot>, Instant, f32)>,
+    /// The frame's keyframe animation: pictures drawn so far (one per GIF frame, drawn as
+    /// they're first needed) and which one is shown.
+    pub anim_shots: Vec<Option<Shot>>,
+    pub anim_index: Option<usize>,
 }
 
 /// A tick every two seconds (from a plain thread), to notice library files changing.
@@ -697,6 +701,8 @@ pub enum Message {
     /// A plugin (by name) finished, or failed with this message.
     PluginDone(String, Result<(), String>),
     OpenPluginsFolder,
+    /// The animation timeline (see `timeline.rs`).
+    Anim(crate::timeline::Anim),
 }
 
 /// The status bar's message.
@@ -726,11 +732,11 @@ pub struct Blobr {
     pub canvas_size: Size,
     /// A render is running on its own thread (at most one at a time).
     rendering: bool,
-    rendered: Option<(u64, Camera, Size, f32, NodeId)>,
+    rendered: Option<(u64, Camera, Size, f32, NodeId, f64)>,
     /// Number of the latest render, so a late upload can't replace a newer one.
     render_seq: u64,
     shown_seq: u64,
-    version: u64,
+    pub(crate) version: u64,
     pub drag: Option<Drag>,
     pub space_held: bool,
     pub modifiers: keyboard::Modifiers,
@@ -794,6 +800,10 @@ pub struct Blobr {
     pub text_styles_open: bool,
     /// Plugins found in the plugins folder, with their menu names.
     pub plugins: Vec<(PathBuf, String)>,
+    /// Animation: the timeline panel and what it's doing (see `timeline.rs`).
+    pub anim: crate::timeline::Timeline,
+    /// The document posed at the playhead: (version, time, document).
+    pub(crate) posed: Option<(u64, f64, Document)>,
     pub dropdown: Option<Dropdown>,
     /// The mode button's left edge in the window (learnt from the pointer, as the title-bar
     /// menus do), and the pointer's x inside it since the last move.
@@ -902,6 +912,8 @@ impl Blobr {
             about_open: false,
             text_styles_open: false,
             plugins: Vec::new(),
+            anim: Default::default(),
+            posed: None,
             dropdown: None,
             mode_left: None,
             mode_pointer: None,
@@ -923,8 +935,12 @@ impl Blobr {
         (app, Task::batch([task.map(Message::Chrome), render]))
     }
 
+    /// The document as shown: posed at the playhead while the timeline is open.
     pub fn doc(&self) -> &Document {
-        &self.ed.doc
+        match &self.posed {
+            Some((v, t, d)) if *v == self.version && *t == self.anim_time() => d,
+            _ => &self.ed.doc,
+        }
     }
 
     pub fn title(&self, id: window::Id) -> String {
@@ -957,6 +973,7 @@ impl Blobr {
             if self.present_window.is_some() { window::resize_events().map(|(id, size)| Message::WindowResized(id, size)) } else { Subscription::none() },
             if self.drag.is_some() { window::frames().map(|_| Message::Frame) } else { Subscription::none() },
             if self.present_animating() { window::frames().map(|_| Message::PresentTick) } else { Subscription::none() },
+            if self.anim.playing.is_some() { window::frames().map(|_| Message::Anim(crate::timeline::Anim::Tick)) } else { Subscription::none() },
             if self.libraries.is_empty() { Subscription::none() } else { Subscription::run(library_ticks) },
             if self.prefs.autosave { Subscription::run_with(self.prefs.autosave_secs, autosave_ticks) } else { Subscription::none() },
             Subscription::run(crate::agent::listen),
@@ -986,6 +1003,7 @@ impl Blobr {
                     | Message::Autosave
                     | Message::Autosaved(_)
                     | Message::CanvasRendered(..)
+                    | Message::Anim(crate::timeline::Anim::Tick | crate::timeline::Anim::LaneMove(_))
             )
         {
             self.commit_text();
@@ -1138,6 +1156,7 @@ impl Blobr {
             Message::ShowAbout(open) => self.about_open = open,
             Message::ToggleText(flag) => self.toggle_text(flag),
             Message::ShowTextStyles(open) => self.text_styles_open = open,
+            Message::Anim(m) => return self.anim_update(m),
             Message::ToggleRulers | Message::TogglePixelGrid => {
                 let mut p = self.prefs.clone();
                 if matches!(message, Message::ToggleRulers) {
@@ -2155,6 +2174,7 @@ impl Blobr {
                     ("i", true, false, false) => Some(Message::ToggleText(TextFlag::Italic)),
                     ("u", true, false, false) => Some(Message::ToggleText(TextFlag::Underline)),
                     ("r", false, true, false) => Some(Message::ToggleRulers),
+                    ("t", false, false, true) => Some(Message::Anim(crate::timeline::Anim::Toggle)),
                     // Shift+' is " on US keyboards.
                     ("'" | "\"", false, true, false) => Some(Message::TogglePixelGrid),
                     ("=" | "+", true, _, false) => Some(Message::ZoomIn),
@@ -2178,7 +2198,8 @@ impl Blobr {
         if ops.is_empty() {
             return None;
         }
-        match self.ed.apply(label, ops, &CosmicMeasure) {
+        let ops = self.autokey(ops);
+        match self.ed.apply(label, &ops, &CosmicMeasure) {
             Ok(done) => {
                 self.after_change();
                 self.status = Status::default();
@@ -2193,7 +2214,8 @@ impl Blobr {
 
     /// Applies ops as part of a drag: the whole drag is one undo step.
     fn run_gesture(&mut self, label: &str, ops: &[Op]) {
-        match self.ed.apply_gesture(label, "drag", ops, &CosmicMeasure) {
+        let ops = self.autokey(ops);
+        match self.ed.apply_gesture(label, "drag", &ops, &CosmicMeasure) {
             Ok(_) => self.after_change(),
             Err(e) => self.error(e.to_string()),
         }
@@ -2201,6 +2223,7 @@ impl Blobr {
 
     fn after_change(&mut self) {
         self.version += 1;
+        self.repose();
         let doc = &self.ed.doc;
         self.selection.retain(|&id| doc.contains(id));
         if !doc.contains(self.page) {
@@ -2230,11 +2253,11 @@ impl Blobr {
         self.info(msg);
     }
 
-    fn info(&mut self, text: String) {
+    pub(crate) fn info(&mut self, text: String) {
         self.status = Status { text, error: false };
     }
 
-    fn error(&mut self, text: String) {
+    pub(crate) fn error(&mut self, text: String) {
         self.status = Status { text, error: true };
     }
 
@@ -2716,7 +2739,7 @@ impl Blobr {
 
     fn shoot(&self, id: NodeId, overlay: bool) -> Option<Shot> {
         // Frames scrolled while presenting are drawn with their content moved.
-        let scrolled = self.present.as_ref().filter(|p| !p.scroll.is_empty()).map(|p| self.scrolled_doc(&p.scroll));
+        let scrolled = self.present.as_ref().filter(|p| !p.scroll.is_empty()).map(|p| self.scrolled_doc(self.doc(), &p.scroll));
         self.shoot_in(scrolled.as_ref().unwrap_or(self.doc()), id, overlay)
     }
 
@@ -2756,6 +2779,8 @@ impl Blobr {
             hovered: None,
             scroll: HashMap::new(),
             smart: None,
+            anim_shots: Vec::new(),
+            anim_index: None,
         });
         let shot = self.shoot(start, false);
         if let Some(p) = &mut self.present {
@@ -2793,6 +2818,8 @@ impl Blobr {
         p.shot = shot;
         p.overlay = None;
         p.entered = Instant::now();
+        p.anim_shots.clear();
+        p.anim_index = None;
         p.delay_done = false;
         p.hovered = None;
     }
@@ -2860,11 +2887,11 @@ impl Blobr {
     }
 
     /// A copy of the document with each scrolled frame's content moved by its offset.
-    fn scrolled_doc(&self, scroll: &HashMap<NodeId, Vec2>) -> Document {
-        let mut doc = self.doc().clone();
+    fn scrolled_doc(&self, base: &Document, scroll: &HashMap<NodeId, Vec2>) -> Document {
+        let mut doc = base.clone();
         for (&f, d) in scroll {
             // Fixed layers (headers, tab bars) stay where they are.
-            for c in self.doc().children(f).iter().copied().filter(|&c| !self.doc().node(c).is_some_and(|n| n.props.scroll_fixed)).collect::<Vec<_>>() {
+            for c in base.children(f).iter().copied().filter(|&c| !base.node(c).is_some_and(|n| n.props.scroll_fixed)).collect::<Vec<_>>() {
                 doc.preview_props(c, |p| {
                     p.x -= d.x;
                     p.y -= d.y;
@@ -2912,6 +2939,8 @@ impl Blobr {
         // Wheel lines are about 40 px; Shift turns vertical wheels sideways.
         let (dx, dy) = if self.modifiers.shift() { (delta.y, delta.x) } else { (delta.x, delta.y) };
         let Some(p) = &mut self.present else { return };
+        p.anim_shots.clear();
+        p.anim_index = None;
         let cur = p.scroll.get(&target).copied().unwrap_or(Vec2::ZERO);
         let next = Vec2::new(
             if h { (cur.x - dx as f64 / shot.fit).clamp(0.0, max.x) } else { 0.0 },
@@ -3033,6 +3062,8 @@ impl Blobr {
         {
             p.smart = None;
         }
+        self.present_anim();
+        let Some(p) = &mut self.present else { return };
         if p.delay_done {
             return;
         }
@@ -3049,11 +3080,43 @@ impl Blobr {
         }
     }
 
+    /// Shows the frame's keyframe animation where it is now (it loops from entering the
+    /// frame), drawing each picture the first time it's needed.
+    fn present_anim(&mut self) {
+        let Some(p) = &self.present else { return };
+        let length = jd_vector::anim::length(&self.ed.doc, p.frame);
+        if length <= 0.0 || p.smart.is_some() {
+            return;
+        }
+        let fps = jd_vector_render::GIF_FPS;
+        let i = ((p.entered.elapsed().as_secs_f64() % length) * fps) as usize;
+        if p.anim_index == Some(i) {
+            return;
+        }
+        let shot = match p.anim_shots.get(i).cloned().flatten() {
+            Some(s) => Some(s),
+            None => {
+                let doc = self.scrolled_doc(&jd_vector::anim::sample(&self.ed.doc, i as f64 / fps), &p.scroll);
+                self.shoot_in(&doc, p.frame, false)
+            }
+        };
+        let Some(p) = &mut self.present else { return };
+        if p.anim_shots.len() <= i {
+            p.anim_shots.resize(i + 1, None);
+        }
+        p.anim_shots[i] = shot.clone();
+        p.anim_index = Some(i);
+        if shot.is_some() {
+            p.shot = shot;
+        }
+    }
+
     /// Whether presenting needs a tick every frame (a transition or a timer running).
     pub fn present_animating(&self) -> bool {
         self.present.as_ref().is_some_and(|p| {
             p.leaving.is_some()
                 || p.smart.is_some()
+                || jd_vector::anim::length(&self.ed.doc, p.frame) > 0.0
                 || (!p.delay_done && self.doc().node(p.frame).is_some_and(|n| n.props.reactions.iter().any(|r| matches!(r.trigger, jd_vector::Trigger::AfterDelay { .. }))))
         })
     }
@@ -3453,6 +3516,8 @@ impl Blobr {
         self.thumbnails.clear();
         self.thumbs_version = u64::MAX;
         self.version += 1;
+        self.anim.stop();
+        self.repose();
         self.canvas = None;
         self.rendered = None;
         self.shown_seq = self.render_seq;
@@ -3738,7 +3803,7 @@ impl Blobr {
 
     /// Re-renders the canvas image if anything it shows changed.
     fn refresh(&mut self) -> Task<Message> {
-        let key = (self.version, self.camera, self.viewport, self.scale_factor, self.page);
+        let key = (self.version, self.camera, self.viewport, self.scale_factor, self.page, self.anim_time());
         if self.rendered == Some(key) || self.rendering {
             return Task::none();
         }
@@ -3753,7 +3818,7 @@ impl Blobr {
         self.rendering = true;
         let seq = self.render_seq;
         // Off the UI thread, on a snapshot (cheap: nodes are shared), so input never waits.
-        let (doc, page) = (self.ed.doc.clone(), self.page);
+        let (doc, page) = (self.doc().clone(), self.page);
         Task::perform(
             async move {
                 let (tx, rx) = iced::futures::channel::oneshot::channel();
@@ -4841,6 +4906,42 @@ mod tests {
     }
 
     #[test]
+    fn the_timeline_keys_edits_poses_the_canvas_and_plays_when_presenting() {
+        use crate::timeline::Anim;
+        use jd_vector::anim::{AnimProp, KeyValue};
+        let mut app = app();
+        let frame = app.run("Add", &[Op::create(app.page, NodeSpec::frame("Screen", 200.0, 100.0))]).unwrap().created[0];
+        let id = app.run("Add", &[Op::create(frame, NodeSpec::rect("Dot", 20.0, 20.0))]).unwrap().created[0];
+        app.selection = vec![id];
+        let _ = app.update(Message::Anim(Anim::Toggle));
+        assert!(app.anim.open);
+        // A key for x at 0, then the playhead to 1 s and a move: that makes the key at 1 s.
+        let _ = app.update(Message::Anim(Anim::ToggleKey(AnimProp::X)));
+        app.anim.playhead = 1.0;
+        app.repose();
+        app.run("Move", &[Op::set(id, Patch { x: Some(100.0), ..Patch::default() })]);
+        let keys = &app.ed.doc.node(id).unwrap().props.keys[&AnimProp::X];
+        assert_eq!(keys.iter().map(|k| (k.t, k.v)).collect::<Vec<_>>(), [(0.0, KeyValue::Number(0.0)), (1.0, KeyValue::Number(100.0))]);
+        assert_eq!(app.ed.doc.node(id).unwrap().props.x, 0.0, "stored: the first key");
+        assert_eq!(app.doc().node(id).unwrap().props.x, 100.0, "shown: posed at the playhead");
+        app.anim.playhead = 0.5;
+        app.repose();
+        assert_eq!(app.doc().node(id).unwrap().props.x, 50.0, "ease in and out is halfway at the middle");
+        // Undo takes the key back in one step.
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.ed.doc.node(id).unwrap().props.keys[&AnimProp::X].len(), 1);
+        let _ = app.update(Message::Redo);
+        // Closing the timeline shows the first frame again.
+        let _ = app.update(Message::Anim(Anim::Toggle));
+        assert_eq!(app.doc().node(id).unwrap().props.x, 0.0);
+        // Presenting the frame plays it.
+        let _ = app.update(Message::Present(Some(frame)));
+        assert!(app.present_animating());
+        let _ = app.update(Message::PresentTick);
+        assert!(app.present.as_ref().unwrap().anim_index.is_some(), "a picture of the animation is shown");
+    }
+
+    #[test]
     fn typed_zoom_levels() {
         assert_eq!(parse_zoom("150"), Some(1.5));
         assert_eq!(parse_zoom(" 50 % "), Some(0.5));
@@ -5332,7 +5433,7 @@ mod tests {
         let _ = app.update(Message::PresentScroll(Vector::new(0.0, -10_000.0)));
         let scroll = app.present.as_ref().unwrap().scroll.clone();
         assert_eq!(scroll[&list], Vec2::new(0.0, 300.0), "the 900 px fixed layer isn't content to scroll to");
-        let moved = app.scrolled_doc(&scroll);
+        let moved = app.scrolled_doc(app.doc(), &scroll);
         assert_eq!((moved.node(header).unwrap().props.y, moved.node(done.id("item").unwrap()).unwrap().props.y), (0.0, -300.0));
         let _ = app.update(Message::StopPresenting);
         app.run("Remove", &[Op::Delete { id: header.into() }]);

@@ -141,6 +141,7 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+\\", "Hide or show panels"),
             ("Shift+R", "Rulers"),
             ("Shift+'", "Pixel grid"),
+            ("Alt+T", "Animation timeline"),
             ("F11", "Full screen"),
             ("Ctrl+Alt+Enter", "Present"),
             ("Ctrl+Alt+Shift+Enter", "Present in a new window"),

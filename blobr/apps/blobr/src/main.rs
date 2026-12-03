@@ -5,6 +5,7 @@ mod pen;
 mod plugins;
 mod prefs;
 mod recent;
+mod timeline;
 mod tool;
 mod view;
 

@@ -11,6 +11,7 @@ mod layers;
 mod menus;
 mod present;
 mod prototype;
+mod timeline;
 mod variables;
 
 use iced::alignment::Vertical;
@@ -55,7 +56,8 @@ pub fn canvas_size(app: &Blobr, window: Size) -> Size {
     let (l, r) = side_widths(app);
     let panels = if app.prefs.hide_panels { 0.0 } else { TOOLBAR_WIDTH + GUTTER + l + r + 2.0 * HANDLE };
     let w = window.width - 2.0 * GUTTER - panels;
-    let h = window.height - TITLE_BAR_HEIGHT - 1.0 - 2.0 * GUTTER - TABS_HEIGHT - STATUS_HEIGHT;
+    let timeline = if app.anim.open { crate::timeline::HEIGHT } else { 0.0 };
+    let h = window.height - TITLE_BAR_HEIGHT - 1.0 - 2.0 * GUTTER - TABS_HEIGHT - STATUS_HEIGHT - timeline;
     Size::new(w.max(1.0), h.max(1.0))
 }
 
@@ -91,7 +93,11 @@ pub fn view(app: &Blobr, window: iced::window::Id) -> Element<'_, Message> {
 }
 
 fn main(app: &Blobr) -> Element<'_, Message> {
-    let center = column![doc_tabs(app), canvas::view(app), status_bar(app)].width(Fill).height(Fill);
+    let mut center = column![doc_tabs(app), canvas::view(app)];
+    if app.anim.open {
+        center = center.push(timeline::view(app));
+    }
+    let center = center.push(status_bar(app)).width(Fill).height(Fill);
     let mut panels = row![];
     if app.prefs.hide_panels {
         panels = panels.push(panel(center, None));

@@ -51,6 +51,7 @@ fn entries(app: &Blobr, menu: usize) -> Vec<MenuEntry<'_, Message>> {
             item("Export as PNG...", "Ctrl+Shift+E", Some(Message::Export(ExportFormat::Png))),
             item("Export as SVG...", "", Some(Message::Export(ExportFormat::Svg))),
             item("Export as PDF...", "", Some(Message::ExportPdf)),
+            item("Export Animation as GIF...", "", Some(Message::Anim(crate::timeline::Anim::ExportGif))),
             Separator,
             item("Import SVG...", "", Some(Message::ImportSvg)),
             Separator,
@@ -85,6 +86,7 @@ fn entries(app: &Blobr, menu: usize) -> Vec<MenuEntry<'_, Message>> {
             Separator,
             item(if app.prefs.rulers { "Hide Rulers" } else { "Show Rulers" }, "Shift+R", Some(Message::ToggleRulers)),
             item(if app.prefs.pixel_grid { "Hide Pixel Grid" } else { "Show Pixel Grid" }, "Shift+'", Some(Message::TogglePixelGrid)),
+            item(if app.anim.open { "Hide Timeline" } else { "Show Timeline" }, "Alt+T", Some(Message::Anim(crate::timeline::Anim::Toggle))),
             Separator,
             item(
                 if app.show_resolved { "Hide Resolved Comments" } else { "Show Resolved Comments" },

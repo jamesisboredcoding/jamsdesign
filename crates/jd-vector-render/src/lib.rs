@@ -13,7 +13,7 @@ mod svgin;
 pub mod text;
 
 pub use raster::{RenderOptions, render_node, render_png, render_region};
-pub use gif::export_gif;
+pub use gif::{FPS as GIF_FPS, export_gif};
 pub use pdf::export_pdf;
 pub use svg::export_svg;
 pub use svgin::import_svg;
