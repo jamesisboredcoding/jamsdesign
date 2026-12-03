@@ -53,6 +53,17 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.0" date="2026-12-03">
+      <description>
+        <p>Animation and easier agent setup.</p>
+        <ul>
+          <li>Keyframe animation of position, size, rotation, opacity, corner radius and fill, with easing</li>
+          <li>A timeline under the canvas: add keys, scrub, play, and change a layer at the playhead to key it</li>
+          <li>Animations play on the canvas and when presenting, and export as GIFs</li>
+          <li>Agents can animate over MCP, render any moment and export GIFs</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-11-25">
       <description>
         <p>First release.</p>
