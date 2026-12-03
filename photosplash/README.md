@@ -197,8 +197,8 @@ Try it: `cargo run -p jd-io --example demo_doc -- demo.jdp base.jpg top.jpg`
 - Pressure reaches the brush-engine tools (Brush, Eraser, Clone Stamp, Healing, Dodge/Burn);
   every other tool uses the pen as a plain pointer.
 - Off-canvas content survives moves, transforms, paste, Place, Crop, Canvas Size and saving
-  (Crop works like Photoshop with "Delete Cropped Pixels" off), but canvas rotate/flip,
-  Image Size, merges and flatten only see the canvas and drop it. Shapes are
+  (Crop works like Photoshop with "Delete Cropped Pixels" off), canvas rotate/flip and
+  Image Size (it's carried along), but merges and flatten only see the canvas and drop it. Shapes are
   raster (not editable vector layers). Spot Healing runs when the stroke ends and blocks
   the UI briefly on big strokes (about 0.5 s for a 240 px blob). The ruler origin can't be
   moved; rulers are in pixels only.

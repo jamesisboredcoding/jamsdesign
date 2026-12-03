@@ -93,10 +93,13 @@ impl Document {
             3 => self.map_paths(|(x, y)| (y, wf - x)),
             _ => {}
         }
+        let (w, h) = (w as i64, h as i64);
         match quarter_turns % 4 {
-            1 => self.map_layers(h, w, |g| transform::remap(g, h, w, |x, y| (y, h - 1 - x))),
-            2 => self.map_layers(w, h, |g| transform::remap(g, w, h, |x, y| (w - 1 - x, h - 1 - y))),
-            3 => self.map_layers(h, w, |g| transform::remap(g, h, w, |x, y| (w - 1 - y, x))),
+            1 => self.map_layers(h as u32, w as u32, |g| transform::remap(g, h as u32, w as u32, |x, y| (y, h - 1 - x), |x, y| (h - 1 - y, x))),
+            2 => self.map_layers(w as u32, h as u32, |g| {
+                transform::remap(g, w as u32, h as u32, |x, y| (w - 1 - x, h - 1 - y), |x, y| (w - 1 - x, h - 1 - y))
+            }),
+            3 => self.map_layers(h as u32, w as u32, |g| transform::remap(g, h as u32, w as u32, |x, y| (w - 1 - y, x), |x, y| (y, w - 1 - x))),
             _ => {}
         }
     }
@@ -105,9 +108,9 @@ impl Document {
         let (w, h) = (self.width, self.height);
         let (wf, hf) = (w as f32, h as f32);
         self.map_paths(|(x, y)| if horizontal { (wf - x, y) } else { (x, hf - y) });
-        self.map_layers(w, h, |g| {
-            transform::remap(g, w, h, |x, y| if horizontal { (w - 1 - x, y) } else { (x, h - 1 - y) })
-        });
+        let (wi, hi) = (w as i64, h as i64);
+        let flip = move |x: i64, y: i64| if horizontal { (wi - 1 - x, y) } else { (x, hi - 1 - y) };
+        self.map_layers(w, h, |g| transform::remap(g, w, h, flip, flip));
     }
 
     /// Crops away fully transparent borders (of all visible layers). Returns whether it changed.

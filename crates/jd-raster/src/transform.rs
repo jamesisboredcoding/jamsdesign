@@ -402,35 +402,71 @@ pub fn place(src: &TileGrid, w: u32, h: u32, dx: i64, dy: i64) -> TileGrid {
     out
 }
 
-/// Pixel-exact remap into a `w`×`h` grid: output (x, y) takes `src` at `f(x, y)`. For rotating
-/// and flipping the canvas.
-pub fn remap(src: &TileGrid, w: u32, h: u32, f: impl Fn(u32, u32) -> (u32, u32) + Sync) -> TileGrid {
-    let rows: Vec<Vec<u8>> = (0..h)
+/// Pixel-exact remap into a `w`×`h` grid: output (x, y) takes `src` at `f(x, y)`, and `src`'s
+/// pixel (x, y) lands at `to(x, y)` (the inverse). For rotating and flipping the canvas.
+/// Content off the canvas goes where `to` sends it, so it isn't lost.
+pub fn remap(
+    src: &TileGrid,
+    w: u32,
+    h: u32,
+    f: impl Fn(i64, i64) -> (i64, i64) + Sync,
+    to: impl Fn(i64, i64) -> (i64, i64),
+) -> TileGrid {
+    let [mut x0, mut y0, mut x1, mut y1] = [0, 0, w as i64, h as i64];
+    if src.has_outside()
+        && let Some([a, b, c, d]) = content_bounds_all(src)
+    {
+        for (x, y) in [(a, b), (c - 1, b), (a, d - 1), (c - 1, d - 1)].map(|(x, y)| to(x, y)) {
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+        }
+    }
+    let rw = (x1 - x0) as usize;
+    let rows: Vec<Vec<u8>> = (y0..y1)
         .into_par_iter()
         .map(|y| {
-            let mut row = vec![0u8; w as usize * 4];
-            for x in 0..w {
+            let mut row = vec![0u8; rw * 4];
+            for x in x0..x1 {
                 let (sx, sy) = f(x, y);
-                row[x as usize * 4..x as usize * 4 + 4].copy_from_slice(&src.pixel(sx, sy));
+                let i = (x - x0) as usize * 4;
+                row[i..i + 4].copy_from_slice(&src.pixel_at(sx, sy));
             }
             row
         })
         .collect();
     let mut out = TileGrid::empty(w, h);
-    out.write_region(0, 0, w, h, &rows.concat());
+    out.write_region_at(x0, y0, rw as u32, (y1 - y0) as u32, &rows.concat());
     out
 }
 
 /// Resamples the whole grid to `w`×`h` (Image Size). Separable filter that averages over the
 /// source footprint when shrinking (no aliasing) and is bilinear when enlarging. Premultiplied.
+/// Content off the canvas is scaled with the rest and stays off the canvas.
 pub fn resize(src: &TileGrid, w: u32, h: u32) -> TileGrid {
-    let (sw, sh) = (src.width() as usize, src.height() as usize);
-    let (w, h) = (w.max(1) as usize, h.max(1) as usize);
+    let (w, h) = (w.max(1), h.max(1));
+    let mut grid = TileGrid::empty(w, h);
+    let (cw, ch) = (src.width() as i64, src.height() as i64);
+    let [x0, y0, x1, y1] = match content_bounds_all(src).filter(|_| src.has_outside()) {
+        Some([a, b, c, d]) => [a.min(0), b.min(0), c.max(cw), d.max(ch)],
+        None => [0, 0, cw, ch],
+    };
+    // The canvas maps exactly onto the new canvas; the area around it scales by the same amounts.
+    // shortcut: off-canvas edges round to whole pixels, so they can sit up to half a pixel off.
+    let (sx, sy) = (w as f64 / cw as f64, h as f64 / ch as f64);
+    let (ox, oy) = ((x0 as f64 * sx).round() as i64, (y0 as f64 * sy).round() as i64);
+    let nw = ((x1 as f64 * sx).round() as i64 - ox).max(1) as u32;
+    let nh = ((y1 as f64 * sy).round() as i64 - oy).max(1) as u32;
+    let rows = resample(src, x0, y0, (x1 - x0) as usize, (y1 - y0) as usize, nw as usize, nh as usize);
+    grid.write_region_at(ox, oy, nw, nh, &rows);
+    grid
+}
+
+/// `src`'s `sw`×`sh` block at (x0, y0), resampled to `w`×`h` RGBA8.
+fn resample(src: &TileGrid, x0: i64, y0: i64, sw: usize, sh: usize, w: usize, h: usize) -> Vec<u8> {
     let mut buf: Vec<[f32; 4]> = (0..sh)
         .into_par_iter()
         .flat_map_iter(|y| {
             (0..sw).map(move |x| {
-                let p = src.pixel(x as u32, y as u32);
+                let p = src.pixel_at(x0 + x as i64, y0 + y as i64);
                 let a = p[3] as f32 / 255.0;
                 [p[0] as f32 * a, p[1] as f32 * a, p[2] as f32 * a, a]
             })
@@ -441,8 +477,7 @@ pub fn resize(src: &TileGrid, w: u32, h: u32) -> TileGrid {
     let t = transpose4(&buf, w, sh);
     let t = resample_rows(&t, sh, w, h);
     let out = transpose4(&t, h, w);
-    let rows: Vec<u8> = out
-        .iter()
+    out.iter()
         .flat_map(|v| {
             if v[3] <= 0.0 {
                 [0u8; 4]
@@ -451,10 +486,7 @@ pub fn resize(src: &TileGrid, w: u32, h: u32) -> TileGrid {
                 [(v[0] / v[3]).clamp(0.0, 255.0) as u8, (v[1] / v[3]).clamp(0.0, 255.0) as u8, (v[2] / v[3]).clamp(0.0, 255.0) as u8, (a * 255.0 + 0.5) as u8]
             }
         })
-        .collect();
-    let mut grid = TileGrid::empty(w as u32, h as u32);
-    grid.write_region(0, 0, w as u32, h as u32, &rows);
-    grid
+        .collect()
 }
 
 fn resample_rows(buf: &[[f32; 4]], sw: usize, rows: usize, w: usize) -> Vec<[f32; 4]> {
@@ -524,8 +556,28 @@ mod place_tests {
         let mut g = TileGrid::empty(3, 2);
         g.set_pixel(0, 0, [9, 9, 9, 255]);
         // 90° clockwise: (x, y) in the 2×3 output reads src (y, h-1-x).
-        let out = remap(&g, 2, 3, |x, y| (y, 1 - x));
+        let out = remap(&g, 2, 3, |x, y| (y, 1 - x), |x, y| (1 - y, x));
         assert_eq!(out.pixel(1, 0), [9, 9, 9, 255]);
+        // Off the canvas: kept, and carried round with the rest.
+        g.set_pixel_at(-2, 0, [7, 7, 7, 255]);
+        let out = remap(&g, 2, 3, |x, y| (y, 1 - x), |x, y| (1 - y, x));
+        assert_eq!(out.pixel_at(1, -2), [7, 7, 7, 255]);
+        assert_eq!(out.pixel(1, 0), [9, 9, 9, 255]);
+    }
+
+    #[test]
+    fn resize_keeps_off_canvas_content() {
+        let mut g = TileGrid::empty(10, 10);
+        g.set_pixel(5, 5, [1, 2, 3, 255]);
+        for y in 0..4 {
+            for x in -8..-4 {
+                g.set_pixel_at(x, y, [200, 0, 0, 255]);
+            }
+        }
+        let out = resize(&g, 20, 20);
+        assert_eq!((out.width(), out.height()), (20, 20));
+        assert_eq!(out.pixel_at(-12, 3), [200, 0, 0, 255], "doubled with the rest, still off the canvas");
+        assert!(out.pixel(11, 11)[3] > 0, "the canvas content scaled too");
     }
 
     #[test]
