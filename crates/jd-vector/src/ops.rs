@@ -283,6 +283,9 @@ pub struct Patch {
     /// Stay put while the parent frame scrolls (presenting).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scroll_fixed: Option<bool>,
+    /// Keyframe animation: replaces all the node's keys (`{}` removes them).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keys: Option<crate::anim::Keys>,
 }
 
 impl Patch {
@@ -292,7 +295,7 @@ impl Patch {
             ($($f:ident),*) => { $( if other.$f.is_some() { self.$f = other.$f.clone(); } )* };
         }
         take!(name, x, y, width, height, rotation, visible, locked, opacity, blend, fills, strokes, stroke, corner, effects, clip);
-        take!(layout, sizing_h, sizing_v, absolute, constraints, min_width, max_width, min_height, max_height, exports, reactions, flow, overflow, scroll_fixed, bool_op);
+        take!(layout, sizing_h, sizing_v, absolute, constraints, min_width, max_width, min_height, max_height, exports, reactions, flow, overflow, scroll_fixed, bool_op, keys);
         take!(text, text_style, path, sides, points, inner, arc, background, description, properties, component, refs, styles);
         macro_rules! join {
             ($($f:ident),*) => { $(
@@ -596,6 +599,7 @@ impl Document {
             batch.apply(&mut work, op).map_err(|message| OpError { index, op: op.name(), message })?;
         }
         crate::component::sync_all(&mut work);
+        crate::anim::sync_all(&mut work);
         crate::tokens::resolve_all(&mut work);
         crate::layout::run(&mut work, measure);
         crate::boolean::sync_all(&mut work);
@@ -1129,7 +1133,7 @@ pub(crate) fn apply_patch(n: &mut Node, patch: &Patch) -> Result<(), String> {
         ($($f:ident),*) => { $( if let Some(v) = &patch.$f { p.$f = v.clone(); } )* };
     }
     copy!(x, y, rotation, visible, locked, opacity, blend, fills, strokes, stroke, corner, effects, clip);
-    copy!(layout, sizing_h, sizing_v, absolute, constraints, min_width, max_width, min_height, max_height, exports, refs, reactions, flow, overflow, scroll_fixed);
+    copy!(layout, sizing_h, sizing_v, absolute, constraints, min_width, max_width, min_height, max_height, exports, refs, reactions, flow, overflow, scroll_fixed, keys);
     // Typing a size turns hug/fill into a fixed size, as in the Design panel.
     if let Some(w) = patch.width {
         p.width = w;

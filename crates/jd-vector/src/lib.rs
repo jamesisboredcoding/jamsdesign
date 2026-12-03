@@ -12,6 +12,7 @@
 //! No iced and no GPU here: rendering lives elsewhere, so documents can be edited and saved
 //! without a window.
 
+pub mod anim;
 pub mod arrange;
 pub mod boolean;
 pub mod clip;

@@ -341,6 +341,9 @@ pub struct Props {
     /// Prototype: stays put while its parent frame scrolls (a header, a tab bar).
     #[serde(skip_serializing_if = "is_default")]
     pub scroll_fixed: bool,
+    /// Keyframe animation, by property (see [`crate::anim`]).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub keys: crate::anim::Keys,
 }
 
 /// Which way a frame's content scrolls when it doesn't fit (while presenting).
@@ -470,6 +473,7 @@ impl Default for Props {
             flow: None,
             overflow: Overflow::None,
             scroll_fixed: false,
+            keys: BTreeMap::new(),
         }
     }
 }
