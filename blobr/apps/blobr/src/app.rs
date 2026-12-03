@@ -4931,6 +4931,16 @@ mod tests {
         let _ = app.update(Message::Undo);
         assert_eq!(app.ed.doc.node(id).unwrap().props.keys[&AnimProp::X].len(), 1);
         let _ = app.update(Message::Redo);
+        // Files keep the first frame, whatever the playhead shows.
+        let file = std::env::temp_dir().join(format!("blobr-anim-{}.jdb", std::process::id()));
+        app.save_doc(&file).unwrap();
+        assert_eq!(file::load(&file).unwrap().node(id).unwrap().props.x, 0.0);
+        let _ = std::fs::remove_file(&file);
+        // Clicking a key picks it without moving it.
+        app.anim.lane_x = 300.0;
+        let _ = app.update(Message::Anim(Anim::PickKey(id, AnimProp::X, 1.0)));
+        let _ = app.update(Message::Anim(Anim::Release));
+        assert_eq!(app.ed.doc.node(id).unwrap().props.keys[&AnimProp::X][1].t, 1.0);
         // Closing the timeline shows the first frame again.
         let _ = app.update(Message::Anim(Anim::Toggle));
         assert_eq!(app.doc().node(id).unwrap().props.x, 0.0);

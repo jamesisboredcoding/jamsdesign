@@ -83,7 +83,8 @@ pub fn view(app: &Blobr) -> Element<'_, Message> {
                 for k in keys {
                     let dragging = a.drag.is_some_and(|(d, p, t)| d == id && p == prop && (t - k.t).abs() < 1e-6);
                     let picked = a.picked.is_some_and(|(d, p, t)| d == id && p == prop && (t - k.t).abs() < 1e-6);
-                    let x = if dragging { x_of(app.time_at(a.lane_x)) } else { x_of(k.t) };
+                    let moved = (a.lane_x - a.press_x).abs() > 3.0;
+                    let x = if dragging && moved { x_of(app.time_at(a.lane_x)) } else { x_of(k.t) };
                     let m = mouse_area(mark(picked, ACCENT_PRIMARY)).on_press(msg(Anim::PickKey(id, prop, k.t))).interaction(iced::mouse::Interaction::Grab);
                     marks = marks.push(pin(m).x(x - 4.5).y((ROW - 9.0) / 2.0));
                 }
@@ -116,7 +117,7 @@ pub fn view(app: &Blobr) -> Element<'_, Message> {
 
     // The playhead, over the ruler and the lanes.
     let line = container(space()).width(1).height(Fill).style(style::fill(ACCENT_PRIMARY));
-    let body = stack![column![ruler, rows], pin(line).x(LABEL_WIDTH + x_of(a.playhead))];
+    let body = stack![column![ruler, rows], pin(line).x((LABEL_WIDTH + x_of(a.playhead)).round())];
     let panel = column![hline(BORDER_SUBTLE), header, hline(BORDER_SUBTLE), body.height(Fill), footer];
     mouse_area(container(panel).width(Fill).height(HEIGHT).style(style::fill(BG_PANEL)))
         .on_release(msg(Anim::Release))

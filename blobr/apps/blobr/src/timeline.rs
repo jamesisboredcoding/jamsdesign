@@ -28,8 +28,10 @@ pub struct Timeline {
     pub playing: Option<(Instant, f64)>,
     /// The key picked (layer, property, time): its easing shows below the lanes.
     pub picked: Option<(NodeId, AnimProp, f64)>,
-    /// A key being dragged along its lane.
+    /// A key being dragged along its lane, and where the press was (a click alone doesn't
+    /// move it).
     pub drag: Option<(NodeId, AnimProp, f64)>,
+    pub press_x: f32,
     /// The pointer's x in the lanes, and whether the playhead follows it.
     pub lane_x: f32,
     pub scrubbing: bool,
@@ -112,7 +114,12 @@ impl Blobr {
             .map(|op| {
                 let (id, patch) = match op {
                     Op::Set { id: Ref::Id(id), patch } => (*id, patch.clone()),
-                    Op::Resize { id: Ref::Id(id), width, height } => (*id, Patch { width: Some(*width), height: Some(*height), ..Patch::default() }),
+                    // Only a size with keys becomes keys; otherwise children should still follow.
+                    Op::Resize { id: Ref::Id(id), width, height }
+                        if self.ed.doc.node(*id).is_some_and(|n| n.props.keys.contains_key(&AnimProp::Width) || n.props.keys.contains_key(&AnimProp::Height)) =>
+                    {
+                        (*id, Patch { width: Some(*width), height: Some(*height), ..Patch::default() })
+                    }
                     _ => return op.clone(),
                 };
                 let (Some(base), Some(shown)) = (self.ed.doc.node(id), self.doc().node(id)) else { return op.clone() };
@@ -234,12 +241,15 @@ impl Blobr {
             Anim::PickKey(id, prop, t) => {
                 self.anim.picked = Some((id, prop, t));
                 self.anim.drag = Some((id, prop, t));
+                self.anim.press_x = self.anim.lane_x;
                 self.anim.playing = None;
                 self.set_playhead(t);
             }
             Anim::Release => {
                 self.anim.scrubbing = false;
-                if let Some((id, prop, from)) = self.anim.drag.take() {
+                if let Some((id, prop, from)) = self.anim.drag.take()
+                    && (self.anim.lane_x - self.anim.press_x).abs() > 3.0
+                {
                     let to = self.time_at(self.anim.lane_x);
                     if (to - from).abs() > 1e-6 {
                         self.set_keys("Move Key", id, |keys| {
