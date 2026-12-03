@@ -224,6 +224,7 @@ pub fn tools() -> Vec<Tool> {
                     "scale": { "type": "number", "description": "Pixels per design pixel (default: fit max_size)" },
                     "max_size": { "type": "integer", "description": "Longest side in pixels (default 1024)" },
                     "background": { "type": "string", "description": "Hex colour behind it (default transparent; pages use their colour)" },
+                    "time": { "type": "number", "description": "Seconds into the animation (default 0, the first frame)" },
                 }),
                 &["id"],
             ),
@@ -231,13 +232,14 @@ pub fn tools() -> Vec<Tool> {
         tool(
             "export",
             false,
-            "Write nodes to a file: png (one node, `scale`), svg (one node) or pdf (a page per node).",
+            "Write nodes to a file: png (one node, `scale`), svg (one node), pdf (a page per node) or gif (one loop of one node's animation, `scale`).",
             schema(
                 json!({
                     "ids": ids,
-                    "format": { "type": "string", "enum": ["png", "svg", "pdf"] },
+                    "format": { "type": "string", "enum": ["png", "svg", "pdf", "gif"] },
                     "path": { "type": "string" },
                     "scale": { "type": "number" },
+                    "time": { "type": "number", "description": "png, svg, pdf: seconds into the animation (default 0)" },
                 }),
                 &["ids", "format", "path"],
             ),
@@ -394,7 +396,8 @@ pub fn call(target: &mut dyn Target, name: &str, args: Value) -> ToolResult {
             text(format!("Imported as frame {frame} ({} layers).", done.created.len()))
         }
         "render" => {
-            let doc = target.doc();
+            let sampled = args::opt::<f64>(&args, "time")?.map(|t| jd_vector::anim::sample(target.doc(), t));
+            let doc = sampled.as_ref().unwrap_or(target.doc());
             let id = node_id(doc, &args, "id")?;
             let background = match args::opt::<String>(&args, "background")? {
                 Some(h) => Some(jd_vector::color::from_hex(&h).ok_or_else(|| format!("bad colour {h:?}"))?),
@@ -403,12 +406,14 @@ pub fn call(target: &mut dyn Target, name: &str, args: Value) -> ToolResult {
             Ok(vec![Content::Png(render(doc, id, args::opt(&args, "scale")?, args::opt(&args, "max_size")?, background)?)])
         }
         "export" => {
-            let doc = target.doc();
+            let sampled = args::opt::<f64>(&args, "time")?.map(|t| jd_vector::anim::sample(target.doc(), t));
+            let doc = sampled.as_ref().unwrap_or(target.doc());
             let ids = node_ids(doc, &args)?;
             let path: PathBuf = args::get(&args, "path")?;
             let format: String = args::get(&args, "format")?;
             let bytes = match format.as_str() {
                 "pdf" => jd_vector_render::export_pdf(doc, &ids)?,
+                "gif" => jd_vector_render::export_gif(doc, *ids.first().ok_or("no ids")?, args::opt::<f64>(&args, "scale")?.unwrap_or(1.0))?,
                 "svg" => jd_vector_render::export_svg(doc, *ids.first().ok_or("no ids")?).ok_or("nothing to export")?.into_bytes(),
                 "png" => {
                     let scale = args::opt::<f64>(&args, "scale")?.unwrap_or(1.0);
@@ -830,6 +835,29 @@ mod tests {
         assert!(run(&mut t, "export", json!({ "ids": [card.0], "format": "pdf", "path": dir.join("card.pdf") })).starts_with("Wrote"));
         assert!(run(&mut t, "inspect_code", json!({ "id": card.0, "format": "css" })).contains("gap"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn animations_render_at_a_time_and_export_as_gif() {
+        let mut t = FileTarget::default();
+        let out = run(&mut t, "apply_ops", json!({ "ops": [{ "op": "create", "parent": 1, "key": "box", "node": { "type": "frame", "name": "Box", "width": 200, "height": 40 } },
+            { "op": "create", "parent": "box", "key": "dot", "node": { "type": "ellipse", "name": "Dot", "width": 20, "height": 20,
+            "keys": { "x": [{ "t": 0, "v": 0 }, { "t": 1, "v": 100, "ease": "linear" }], "opacity": [{ "t": 0, "v": 0.5 }] } } }] }));
+        assert!(out.starts_with("Applied."), "{out}");
+        let dot = t.doc().find_by_name("Dot").unwrap();
+        assert_eq!(t.doc().node(dot).unwrap().props.opacity, 0.5, "stored values are the first keys'");
+        let frame = t.doc().find_by_name("Box").unwrap().0;
+        let png = |t: &mut FileTarget, time: f64| match call(t, "render", json!({ "id": frame, "time": time, "scale": 1 })).unwrap().remove(0) {
+            Content::Png(b) => b,
+            Content::Text(s) => panic!("{s}"),
+        };
+        assert!(png(&mut t, 0.0) != png(&mut t, 0.5), "the frame changes over time");
+        let node = run(&mut t, "get_node", json!({ "ids": [dot.0] }));
+        assert!(node.contains("\"keys\""), "{node}");
+        let file = std::env::temp_dir().join(format!("blobr-mcp-gif-{}.gif", std::process::id()));
+        assert!(run(&mut t, "export", json!({ "ids": [dot.0], "format": "gif", "path": file })).starts_with("Wrote"));
+        assert_eq!(&std::fs::read(&file).unwrap()[..3], b"GIF");
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

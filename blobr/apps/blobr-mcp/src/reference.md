@@ -113,6 +113,34 @@ illustrations) are easier with the `import_svg` tool.
   `overflow: "vertical"|"horizontal"|"both"` scrolls a clipping frame while presenting, and
   `scroll_fixed: true` on one of its children keeps that child in place (a header, a tab bar)
 
+## Animation
+
+Any node can have keyframes: `keys`, by property, each a list of `{"t": seconds, "v": value, "ease"?}`
+(when creating, or with `set`):
+
+```json
+[
+  {"op": "create", "parent": 1, "key": "dot", "node": {"type": "rectangle", "name": "Dot", "width": 40, "height": 40}},
+  {"op": "set", "id": "dot", "patch": {"keys": {
+    "x": [{"t": 0, "v": 0}, {"t": 1, "v": 240, "ease": "ease_out"}],
+    "rotation": [{"t": 0, "v": 0}, {"t": 2, "v": -360, "ease": "linear"}],
+    "fill": [{"t": 0, "v": "#FF5A5F"}, {"t": 1, "v": "#7B61FF"}]}}}
+]
+```
+
+- Properties: `x`, `y`, `width`, `height`, `rotation` (turns about the centre), `opacity`,
+  `corner` (all four radii), `fill` (the first solid fill's colour, `#RRGGBB(AA)`).
+- `ease` is how the value moves from that key to the next: `linear`, `ease_in`, `ease_out`,
+  `ease_in_out` (default) or `hold` (jump at the next key). Before the first key and after the
+  last, the value holds. Everything loops over the last key's time.
+- A property with keys takes its value from them: its stored value is always the first key's,
+  so setting `x` directly on a node with `x` keys does nothing. Change the keys instead. `keys`
+  replaces all of a node's keys; `"keys": {}` removes them.
+- `x`/`y` keys place the corner as if the node weren't turned from its first rotation.
+- Animating a size doesn't reflow auto layout or refit groups while it plays.
+- Check with `render` + `time` (seconds), and `export` a `gif` of a frame for one whole loop.
+  The app plays animations in its timeline (View > Timeline) and when presenting.
+
 ## Tips
 
 - Build a screen in a few batches (a frame and its sections, then the contents), and check
