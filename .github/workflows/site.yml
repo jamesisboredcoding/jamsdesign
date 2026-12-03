@@ -1,7 +1,8 @@
 # The website and the Flatpak repo, both on GitHub Pages.
 #
 # Pushing a blobr-v* tag builds Blobr's Flatpak, signs it into the repo, attaches the repo and a
-# .flatpak bundle to that tag's GitHub release, and publishes. Changes to docs/ republish the
+# .flatpak bundle to that tag's GitHub release, then starts a run on main that publishes (Pages
+# only deploys from main). Changes to docs/ republish the
 # site with the latest release's repo, without rebuilding anything.
 #
 # Needs the FLATPAK_GPG_KEY secret (the repo's private signing key, ASCII-armoured; its public
@@ -23,6 +24,8 @@ permissions:
   contents: write
   pages: write
   id-token: write
+  # To start the deploy from main after a tag build.
+  actions: write
 
 concurrency:
   group: pages
@@ -73,10 +76,14 @@ jobs:
         run: |
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Blobr ${TAG#blobr-v}" --notes "Install from https://jamesisboredcoding.github.io/jamsdesign/#install"
           gh release upload "$TAG" Blobr.flatpak flatpak-repo.tar.gz --clobber
+      - name: Publish from main
+        # The github-pages environment only takes deploys from main, so a tag build hands over.
+        if: github.ref_type == 'tag'
+        run: gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main
 
   pages:
     needs: flatpak
-    if: ${{ !cancelled() && (needs.flatpak.result == 'success' || needs.flatpak.result == 'skipped') }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.flatpak.result == 'success' || needs.flatpak.result == 'skipped') }}
     runs-on: ubuntu-24.04
     environment:
       name: github-pages
