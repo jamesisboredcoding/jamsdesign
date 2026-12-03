@@ -6,6 +6,7 @@ use std::sync::Mutex;
 #[cfg(test)]
 use std::sync::Arc;
 
+use crate::blend::{BlendMode, blend_rgb};
 use crate::selection::{Combine, Selection, over_srgb8};
 use crate::transform::composite_over;
 use crate::TileGrid;
@@ -140,9 +141,12 @@ fn paint(out: &mut TileGrid, mask: &Selection, color: [u8; 3], opacity: f32) {
     }
 }
 
-/// Tints the layer's pixels in `out` towards `color` through `mask` (coverage x opacity),
-/// keeping their alpha: the inner effects.
-fn paint_inside(out: &mut TileGrid, shape: &Selection, mask: &Selection, color: [u8; 3], opacity: f32) {
+/// Blends `color` into the layer's pixels in `out` with `mode`, through `mask` (coverage x
+/// opacity), keeping their alpha: the inner effects.
+// shortcut: the mode is fixed per effect (Photoshop's defaults: Screen for Inner Glow,
+// Multiply for Inner Shadow); add a Blend Mode setting if someone needs another.
+fn paint_inside(out: &mut TileGrid, shape: &Selection, mask: &Selection, color: [u8; 3], opacity: f32, mode: BlendMode) {
+    let src = color.map(|c| c as f32 / 255.0);
     let Some([x0, y0, x1, y1]) = shape.bounds() else { return };
     for y in y0..y1 {
         for x in x0..x1 {
@@ -151,8 +155,9 @@ fn paint_inside(out: &mut TileGrid, shape: &Selection, mask: &Selection, color: 
             if t <= 0.0 || d[3] == 0 {
                 continue;
             }
+            let mixed = blend_rgb(mode, [d[0], d[1], d[2]].map(|c| c as f32 / 255.0), src);
             for c in 0..3 {
-                d[c] = (d[c] as f32 * (1.0 - t) + color[c] as f32 * t + 0.5) as u8;
+                d[c] = (d[c] as f32 * (1.0 - t) + mixed[c] * 255.0 * t + 0.5).clamp(0.0, 255.0) as u8;
             }
             out.set_pixel(x, y, d);
         }
@@ -243,14 +248,14 @@ pub fn render(pixels: &TileGrid, style: &LayerStyle) -> TileGrid {
     let g = style.inner_glow;
     if g.on && g.opacity > 0.0 && g.size > 0.0 {
         let m = outside(&shape, 0, 0, (g.size * g.spread).round() as u32, g.size * (1.0 - g.spread));
-        paint_inside(&mut content, &shape, &m, g.color, g.opacity);
+        paint_inside(&mut content, &shape, &m, g.color, g.opacity, BlendMode::Screen);
     }
     let s = style.inner_shadow;
     if s.on && s.opacity > 0.0 {
         let a = s.angle.to_radians();
         let (dx, dy) = ((-a.cos() * s.distance).round() as i32, (a.sin() * s.distance).round() as i32);
         let m = outside(&shape, dx, dy, (s.size * s.spread).round() as u32, s.size * (1.0 - s.spread));
-        paint_inside(&mut content, &shape, &m, s.color, s.opacity);
+        paint_inside(&mut content, &shape, &m, s.color, s.opacity, BlendMode::Multiply);
     }
     composite_over(&mut out, &content);
 
@@ -382,7 +387,7 @@ mod tests {
         let mut style = LayerStyle::default();
         style.inner_glow = OuterGlow { on: true, color: [255, 0, 0], opacity: 1.0, size: 4.0, spread: 1.0 };
         let out = render(&square(), &style);
-        assert_eq!(out.pixel(41, 50), [255, 0, 0, 255], "edges glow");
+        assert_eq!(out.pixel(41, 50), [255, 200, 200, 255], "edges glow (Screen)");
         assert_eq!(out.pixel(50, 50), [200, 200, 200, 255], "centre untouched");
         assert_eq!(out.pixel(38, 50)[3], 0);
     }
@@ -401,7 +406,7 @@ mod tests {
         style.inner_glow = OuterGlow { on: true, color: [255, 0, 0], opacity: 1.0, size: 4.0, spread: 1.0 };
         let out = render(&g, &style);
         assert_eq!(out.pixel(50, 50), [0, 0, 255, 255], "the outer glow keeps its colour");
-        assert_eq!(out.pixel(21, 50), [255, 0, 0, 255]);
+        assert_eq!(out.pixel(21, 50), [255, 200, 200, 255]);
     }
 
     #[test]
